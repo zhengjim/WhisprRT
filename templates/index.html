@@ -290,6 +290,11 @@
                     <div class="card-body">
                         <div id="transcription" class="position-relative"></div>
                         
+                        <div id="model-status" class="alert alert-warning mb-3 d-none items-center">
+                            <i class="bi bi-exclamation-triangle me-2"></i>
+                            <span>语音模型尚未加载，请等待模型下载完成或检查网络连接</span>
+                        </div>
+
                         <div class="controls mt-3">
                             <button id="startBtn" class="btn btn-primary" onclick="startListening()">
                                 <i class="bi bi-mic-fill"></i> 开始转写
@@ -326,8 +331,8 @@
                             <select id="modelSelect" class="form-select" onchange="changeModel()">
                                 <option value="tiny">tiny - 最小模型，速度最快</option>
                                 <option value="base">base - 基础模型，速度快</option>
-                                <option value="small">small - 小型模型，平衡</option>
-                                <option value="large-v3-turbo" selected>large-v3-turbo - 大型模型，最高精度</option>
+                                <option value="small" selected>small - 小型模型，平衡</option>
+                                <option value="large-v3-turbo">large-v3-turbo - 大型模型，最高精度</option>
                             </select>
                         </div>
                         
@@ -476,6 +481,9 @@
                         break;
                     case 'status':
                         handleStatus(data.data);
+                        break;
+                    case 'model_status':
+                        handleModelStatus(data.data);
                         break;
                     case 'timestamp_setting':
                         handleTimestampSetting(data.data);
@@ -660,6 +668,29 @@
                 }
                 if (data.language) {
                     languageSelect.value = data.language;
+                }
+            }
+        }
+        
+        /**
+         * 处理模型状态更新
+         * @param {Object} data - 模型状态数据
+         */
+        function handleModelStatus(data) {
+            const modelStatusElement = document.getElementById('model-status');
+            if (!modelStatusElement) return;
+            
+            if (data.loaded) {
+                // 模型已加载，隐藏警告提示
+                modelStatusElement.style.display = 'none';
+            } else {
+                // 模型未加载，显示警告提示
+                modelStatusElement.style.display = 'flex';
+                if (data.message) {
+                    const messageElement = modelStatusElement.querySelector('span');
+                    if (messageElement) {
+                        messageElement.textContent = data.message;
+                    }
                 }
             }
         }

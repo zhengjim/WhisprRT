@@ -207,3 +207,37 @@ HALLUCINATION_PATTERNS = [
 ]
 ```
 
+## 代码修改记录
+
+### 最近更新
+
+1. **配置优化 (config.py)**
+   - **模型切换**：将默认模型从 `large-v3-turbo` 切换为 `small`，以提高在低配设备上的性能和稳定性
+   - **新增模型选项**：在 `AVAILABLE_MODELS` 字典中添加了英语专用模型：`tiny.en`、`base.en` 和 `small.en`
+   - **音频参数优化**：
+     - `BLOCK_SIZE` 从 4000 减少到 2000，减少音频块延迟
+     - `BUFFER_SECONDS` 从 5 秒减少到 3 秒，降低最大延迟
+   - **反幻觉参数调整**：优化了检测阈值，如 `confidence_threshold` 从 0.6 降低到 0.5
+
+2. **转写服务增强 (transcription.py)**
+   - **新增功能变量**：添加 `start_time`、`display_mode` 和 `continuous_text` 变量用于功能扩展
+   - **音频处理优化**：改进了 `preprocess_audio` 方法，确保返回正确的数据类型
+   - **静音检测增强**：结合能量、零交叉率和频谱中心进行综合判断
+   - **幻觉检测改进**：添加对重复内容和非语言内容的检测
+   - **模型状态回调**：新增 `_on_model_load_status_change` 方法处理模型加载状态变化
+   - **WebSocket通信**：优化了向客户端广播消息的机制
+
+3. **Whisper服务改进 (whisper.py)**
+   - **模型加载优化**：添加回调函数注册机制 `register_load_callback`
+   - **性能参数调整**：
+     - `beam_size` 从默认5降到1，大幅提升速度
+     - `best_of` 从默认5降到1，提升速度
+   - **错误处理增强**：添加详细的错误日志和状态通知
+   - **参数优化**：启用 `word_timestamps=False` 和 `vad_filter=True` 提升处理效率
+
+4. **前端界面 (index.html)**
+   - **样式优化**：调整了按钮和控制区域的样式
+   - **状态指示**：增强了模型加载状态的显示
+   - **响应式设计**：优化了移动端显示效果
+   - **用户体验**：添加复制全文按钮和转写控制功能
+

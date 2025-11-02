@@ -31,6 +31,9 @@ class TranscriptionService:
         self.display_mode = "segments"  # 显示模式
         self.continuous_text = ""  # 新增：用于存储连续显示的文本
         
+        # 注册Whisper模型加载状态回调
+        whisper_service.register_load_callback(self._on_model_load_status_change)
+        
         # 从配置文件加载反幻觉参数
         config = ANTI_HALLUCINATION_CONFIG
         self.energy_threshold = config["energy_threshold"]
@@ -177,6 +180,34 @@ class TranscriptionService:
             
         return False
 
+    def _on_model_load_status_change(self, loaded, model_name, error_message):
+        """
+        处理模型加载状态变化的回调函数
+        
+        Args:
+            loaded: 模型是否成功加载
+            model_name: 模型名称
+            error_message: 错误消息（如果有）
+        """
+        model_status = {
+            'loaded': loaded,
+            'model_name': model_name,
+            'message': None
+        }
+        
+        if loaded:
+            model_status['message'] = f'模型 {model_name} 加载成功'
+            logger.info(f"向所有客户端广播模型加载成功状态: {model_name}")
+        else:
+            if error_message:
+                model_status['message'] = f'加载模型 {model_name} 失败: {error_message}'
+            else:
+                model_status['message'] = '语音模型未加载，请等待模型下载完成或检查网络连接'
+            logger.warning(f"向所有客户端广播模型加载失败状态: {model_name}")
+        
+        # 广播模型状态更新
+        asyncio.run(self.broadcast_to_websockets('model_status', model_status))
+    
     def validate_transcription_quality(self, text, confidence):
         """
         验证转写结果的质量
@@ -234,6 +265,16 @@ class TranscriptionService:
                             # 检查是否为静音
                             if not self.is_silence(samples):
                                 try:
+                                    # 检查模型是否已加载
+                                    if whisper_service.model is None:
+                                        logger.error("Whisper模型未加载，无法进行转录")
+                                        asyncio.run(self.broadcast_to_websockets('error', {'message': '[错误: 语音模型未加载，请检查网络连接后重试]'}))
+                                        # 发送模型状态通知
+                                        asyncio.run(self.broadcast_to_websockets('model_status', {
+                                            'loaded': False,
+                                            'message': '语音模型未加载，请等待模型下载完成或检查网络连接'
+                                        }))
+                                        continue
                                     segments, _ = whisper_service.transcribe(samples, self.current_language)
                                     segments_list = list(segments)
                                     

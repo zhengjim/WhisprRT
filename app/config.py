@@ -10,11 +10,14 @@ BUFFER_SECONDS = 3  # 从5秒减少到3秒，这是最大的延迟优化
 # 模型配置
 AVAILABLE_MODELS = {
     "tiny": "最小模型，速度最快，精度最低",
+    "tiny.en": "最小英语模型，速度最快",
     "base": "基础模型，速度快，精度一般",
+    "base.en": "基础英语模型，速度快",
     "small": "小型模型，速度和精度平衡",
+    "small.en": "小型英语模型，速度和精度平衡",
     "large-v3-turbo": "大型模型，精度高，接近tiny的速度"
 }
-DEFAULT_MODEL = "large-v3-turbo"
+DEFAULT_MODEL = "small"
 DEFAULT_LANGUAGE = "zh"
 
 # 反幻觉配置 - 速度优化
