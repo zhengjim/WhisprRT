@@ -1,11 +1,12 @@
 """
 配置模块，包含应用的所有配置参数
 """
+import os
 
 # 音频配置
 SAMPLE_RATE = 16000
-BLOCK_SIZE = 2000  # 从4000减少到2000，减少音频块延迟
-BUFFER_SECONDS = 3  # 从5秒减少到3秒，这是最大的延迟优化
+BLOCK_SIZE = 2000  # 125ms 音频块，兼顾延迟与回调效率
+BUFFER_SECONDS = 3
 
 # 模型配置
 AVAILABLE_MODELS = {
@@ -21,45 +22,26 @@ MLX_REPOS = {
     "small": "mlx-community/whisper-small-mlx",
     "large-v3-turbo": "mlx-community/whisper-large-v3-turbo",
 }
-DEFAULT_MODEL = "large-v3-turbo"
-DEFAULT_LANGUAGE = "zh"
+DEFAULT_MODEL = os.getenv("WHISPRRT_MODEL", "large-v3-turbo")
+if DEFAULT_MODEL not in AVAILABLE_MODELS:
+    DEFAULT_MODEL = "large-v3-turbo"
+DEFAULT_LANGUAGE = os.getenv("WHISPRRT_LANGUAGE", "zh")
 
-# 反幻觉配置 - 速度优化
+# 反幻觉解码参数（传递给 Whisper 推理后端）
 ANTI_HALLUCINATION_CONFIG = {
     "temperature": 0.0,  # 保持确定性
-    "no_speech_threshold": 0.6,  # 保持无语音检测
-    "condition_on_previous_text": False,  # 不依赖前文，提升速度
-    "compression_ratio_threshold": 2.4,  # 保持压缩比阈值
-    "log_prob_threshold": -1.0,  # 保持对数概率阈值
+    "no_speech_threshold": 0.6,  # 无语音检测阈值
+    "condition_on_previous_text": False,  # 不依赖前文，减少循环幻觉并提升速度
+    "compression_ratio_threshold": 2.4,  # 压缩比阈值
+    "log_prob_threshold": -1.0,  # 对数概率阈值
     # Whisper treats this as preceding transcript, not an instruction. A
     # generic instruction here can bias decoding into unrelated subtitles.
     "initial_prompt": None,
-    # 音频检测阈值 - 更宽松以减少处理时间
-    "energy_threshold": 0.015,  # 从0.02降低到0.015
-    "confidence_threshold": 0.5,  # 从0.6降低到0.5，接受更多结果
-    "silence_threshold": 0.01,  # 从0.005放宽到0.01
-    "zcr_threshold": 0.15,  # 从0.1放宽到0.15
 }
 
-# 幻觉内容检测模式
-HALLUCINATION_PATTERNS = [
-    r"优优独播剧场",
-    r"YoYo Television Series Exclusive",
-    r"请不吝点赞",
-    r"订阅.*转发.*打赏",
-    r"明镜与点点栏目",
-    r"支持明镜",
-    r"明镜.*栏目",
-    r"独播剧场",
-    r"点赞.*订阅",
-    r"转发.*打赏",
-    r"YoYo.*Television",
-    r"Series.*Exclusive",
-    r"网友们.*支持",
-    r"感谢.*观看",
-    r"关注.*频道"
-]
+# 支持的导出格式
+EXPORT_FORMATS = ("txt", "md", "srt", "json")
 
-# 服务器配置
-HOST = "0.0.0.0"
-PORT = 5444
+# 服务器配置：默认仅监听本机回环地址，避免局域网未授权访问麦克风与记录
+HOST = os.getenv("WHISPRRT_HOST", "127.0.0.1")
+PORT = int(os.getenv("WHISPRRT_PORT", "8000"))

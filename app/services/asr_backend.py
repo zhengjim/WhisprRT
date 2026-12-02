@@ -2,12 +2,31 @@
 
 import ctypes
 import platform
+import threading
 from pathlib import Path
 
 import numpy as np
 
 from app.config import ANTI_HALLUCINATION_CONFIG, DEFAULT_MODEL, MLX_REPOS, SAMPLE_RATE
 from app.core.logging import logger
+
+
+class ModelDownloadError(RuntimeError):
+    """A missing model could not be downloaded or prepared."""
+
+
+def _download_model(model_id, download):
+    logger.info("本地未找到完整模型 %s，开始下载；首次使用需要联网，请耐心等待。", model_id)
+    try:
+        path = download()
+    except Exception as exc:
+        raise ModelDownloadError(
+            f"模型 {model_id} 下载失败。请检查网络、Hugging Face 访问权限和磁盘空间，"
+            "或参考 README 的‘提前下载模型与离线使用’准备模型缓存。"
+            f"原始错误: {exc}"
+        ) from exc
+    logger.info("模型下载完成: %s", model_id)
+    return path
 
 
 def _cached_mlx_path(repo_id):
@@ -75,8 +94,28 @@ class WhisperService:
         self.model_name = DEFAULT_MODEL
         self.repo_id = None
         self.model = None
+        self._load_lock = threading.Lock()
+        self.status = "idle"
+        self.loading_model = None
+        self.load_error = None
         if preload:
             self.load_model(DEFAULT_MODEL)
+
+    @property
+    def is_ready(self):
+        return self.status == "ready" and (
+            self.repo_id is not None if self.backend == "mlx" else self.model is not None
+        )
+
+    def get_status(self):
+        return {
+            "status": self.status,
+            "model": self.model_name,
+            "loading_model": self.loading_model,
+            "backend": self.backend,
+            "device": self.device,
+            "error": self.load_error,
+        }
 
     def _cuda_available(self):
         try:
@@ -88,7 +127,12 @@ class WhisperService:
 
     def _load_faster(self, model_name, device):
         from faster_whisper import WhisperModel
-        model_path = _cached_faster_path(model_name) or model_name
+        from faster_whisper.utils import download_model
+        model_path = _cached_faster_path(model_name)
+        if not model_path:
+            model_path = _download_model(model_name, lambda: download_model(model_name))
+        else:
+            logger.info("使用已下载的本地模型缓存: %s", model_path)
         model = WhisperModel(model_path, device=device,
                              compute_type="float16" if device == "cuda" else "int8")
         # CTranslate2's generator does work on iteration, so consume it here to
@@ -101,31 +145,52 @@ class WhisperService:
         """Load and warm the selected model; preserve the previous one on failure."""
         if model_name not in MLX_REPOS:
             raise ValueError(f"不支持的模型: {model_name}")
-        if self.backend == "mlx":
-            repo_id = MLX_REPOS[model_name]
-            logger.info("正在加载 MLX 模型: %s", repo_id)
-            model_path = _cached_mlx_path(repo_id) or repo_id
-            if model_path != repo_id:
-                logger.info("使用已下载的本地模型缓存: %s", model_path)
-            self._run_mlx(np.zeros(SAMPLE_RATE, dtype=np.float32), "zh", model_path)
-            self.repo_id = model_path
-            self.model_name = model_name
-            return repo_id
+        with self._load_lock:
+            had_ready_model = self.repo_id is not None if self.backend == "mlx" else self.model is not None
+            self.status = "loading"
+            self.loading_model = model_name
+            self.load_error = None
+            try:
+                if self.backend == "mlx":
+                    from huggingface_hub import snapshot_download
+                    repo_id = MLX_REPOS[model_name]
+                    logger.info("正在加载 MLX 模型: %s", repo_id)
+                    model_path = _cached_mlx_path(repo_id)
+                    if model_path:
+                        logger.info("使用已下载的本地模型缓存: %s", model_path)
+                    else:
+                        model_path = _download_model(repo_id, lambda: snapshot_download(repo_id=repo_id))
+                    self._run_mlx(np.zeros(SAMPLE_RATE, dtype=np.float32), "zh", model_path)
+                    self.repo_id = model_path
+                    self.model_name = model_name
+                    self.status = "ready"
+                    self.loading_model = None
+                    return repo_id
 
-        device = "cuda" if self._cuda_available() else "cpu"
-        logger.info("正在加载 faster-whisper 模型: %s，设备: %s", model_name, device)
-        try:
-            model = self._load_faster(model_name, device)
-        except Exception as exc:
-            if device != "cuda":
+                device = "cuda" if self._cuda_available() else "cpu"
+                logger.info("正在加载 faster-whisper 模型: %s，设备: %s", model_name, device)
+                try:
+                    model = self._load_faster(model_name, device)
+                except ModelDownloadError:
+                    # Retrying the same download on CPU cannot fix a network failure.
+                    raise
+                except Exception as exc:
+                    if device != "cuda":
+                        raise
+                    logger.warning("CUDA 模型加载失败，将使用 CPU: %s", exc)
+                    device = "cpu"
+                    model = self._load_faster(model_name, device)
+                self.model, self.device, self.model_name = model, device, model_name
+                self.repo_id = model_name
+                self.status = "ready"
+                self.loading_model = None
+                logger.info("模型加载完成: %s (%s)", model_name, device)
+                return model_name
+            except Exception as exc:
+                self.loading_model = None
+                self.load_error = str(exc)
+                self.status = "ready" if had_ready_model else "error"
                 raise
-            logger.warning("CUDA 模型加载失败，将使用 CPU: %s", exc)
-            device = "cpu"
-            model = self._load_faster(model_name, device)
-        self.model, self.device, self.model_name = model, device, model_name
-        self.repo_id = model_name
-        logger.info("模型加载完成: %s (%s)", model_name, device)
-        return model_name
 
     def _transcribe_faster(self, model, audio, language):
         config = ANTI_HALLUCINATION_CONFIG
@@ -149,6 +214,8 @@ class WhisperService:
         ) for seg in segments]
 
     def transcribe(self, audio_samples, language):
+        if not self.is_ready:
+            raise RuntimeError("模型尚未加载完成，请稍后再试。")
         audio = np.ascontiguousarray(audio_samples, dtype=np.float32)
         if self.backend == "mlx":
             result = self._run_mlx(audio, language, self.repo_id)

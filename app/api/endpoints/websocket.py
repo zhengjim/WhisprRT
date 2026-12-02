@@ -8,28 +8,37 @@ from app.core.logging import logger
 
 router = APIRouter()
 
+
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     """
     处理WebSocket连接
-    
-    Args:
-        websocket: WebSocket连接对象
     """
     await websocket.accept()
     transcription_service.connected_websockets.add(websocket)
-    
+
     try:
+        model_info = whisper_service.get_status()
         await websocket.send_json({
             "event": "status",
             "data": {
                 'status': 'connected',
-                'model': whisper_service.model_name,
-                'backend': whisper_service.backend,
-                'device': whisper_service.device,
+                'model': model_info['model'],
+                'model_status': model_info['status'],
+                'loading_model': model_info['loading_model'],
+                'model_error': model_info['error'],
+                'backend': model_info['backend'],
+                'device': model_info['device'],
                 'language': transcription_service.current_language,
                 'running': transcription_service.running,
+                'paused': transcription_service.paused,
                 'stopping': transcription_service.stop_requested.is_set(),
+                'file_transcribing': transcription_service.file_transcribing,
+                'mic_enabled': transcription_service.mic_enabled,
+                'system_audio_enabled': transcription_service.system_audio_enabled,
+                'elapsed_seconds': transcription_service._current_duration_seconds(),
+                'session_id': transcription_service.current_session_id,
+                'session_title': transcription_service.current_session_title,
             }
         })
         if transcription_service.running or transcription_service.transcript:
@@ -38,12 +47,14 @@ async def websocket_endpoint(websocket: WebSocket):
                 "data": {
                     "transcript": list(transcription_service.transcript),
                     "partial": transcription_service.partial_text,
+                    "session_id": transcription_service.current_session_id,
+                    "session_title": transcription_service.current_session_title,
                 },
             })
         # 保持连接
         while True:
-            data = await websocket.receive_text()
+            await websocket.receive_text()
     except WebSocketDisconnect:
         logger.info("客户端已断开连接")
     finally:
-        transcription_service.connected_websockets.remove(websocket)
+        transcription_service.connected_websockets.discard(websocket)

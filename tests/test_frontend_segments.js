@@ -5,30 +5,82 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function loadPage() {
-    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
-    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].pop()[1];
+    const script = fs.readFileSync(path.join(__dirname, '../static/app.js'), 'utf8');
     class Element {
-        constructor() { this.children = []; this.style = {}; this.checked = true; this.value = ''; }
+        constructor(tagName = 'div') {
+            this.tagName = tagName;
+            this.children = [];
+            this.style = {};
+            this.dataset = {};
+            this.attributes = {};
+            this.checked = true;
+            this.value = '';
+            this.hidden = false;
+            this.disabled = false;
+            this.className = '';
+            this.textContent = '';
+            this.parent = null;
+        }
         set innerHTML(value) { this.children = []; this._innerHTML = value; }
         get innerHTML() { return this._innerHTML || ''; }
-        appendChild(child) { this.children.push(child); }
+        appendChild(child) {
+            child.parent = this;
+            this.children.push(child);
+            return child;
+        }
+        remove() {
+            if (this.parent && Array.isArray(this.parent.children)) {
+                const idx = this.parent.children.indexOf(this);
+                if (idx >= 0) this.parent.children.splice(idx, 1);
+            }
+        }
+        setAttribute(k, v) { this.attributes[k] = String(v); }
         addEventListener() {}
     }
     const elements = new Map();
+    const toastContainer = new Element('div');
+    toastContainer.className = 'toast-container';
     const document = {
-        getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
-        createElement() { return new Element(); },
+        getElementById(id) {
+            if (!elements.has(id)) elements.set(id, new Element());
+            return elements.get(id);
+        },
+        createElement(tag) { return new Element(tag); },
+        createTextNode(text) {
+            const node = new Element('#text');
+            node.textContent = text;
+            return node;
+        },
+        querySelector(sel) {
+            if (sel === '.toast-container') return toastContainer;
+            return null;
+        },
         querySelectorAll() { return []; },
     };
-    const context = vm.createContext({document, window: {addEventListener() {}}, console,
-        localStorage: {setItem() {}, getItem() { return null; }, removeItem() {}},
-        setTimeout() {}, clearInterval() {}, setInterval() {}, URL});
+    const context = vm.createContext({
+        document,
+        window: { addEventListener() {}, location: { protocol: 'http:', host: '127.0.0.1:8000' } },
+        console,
+        localStorage: { setItem() {}, getItem() { return null; }, removeItem() {} },
+        setTimeout() { return 1; },
+        clearTimeout() {},
+        clearInterval() {},
+        setInterval() { return 1; },
+        URL,
+    });
     vm.runInContext(script, context);
-    return {context, elements};
+    return { context, elements, toastContainer };
 }
 
+test('index.html loads app.js and does not depend on bootstrap assets', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
+    assert.ok(html.includes('/static/app.js'));
+    assert.ok(!html.includes('bootstrap-icons.css'));
+    assert.ok(!html.includes('bootstrap.min.css'));
+});
+
 test('new segments in one utterance update independently', () => {
-    const {context, elements} = loadPage();
+    const { context, elements } = loadPage();
     vm.runInContext(`handleTranscription({text:'第一句。', timestamp:'00:00:00', utterance:0, segment_id:0});
         handleTranscription({text:'第二', timestamp:'00:00:02', utterance:0, segment_id:1});
         handleTranscription({text:'第二句。', timestamp:'00:00:02', utterance:0, segment_id:1, replace:true});`, context);
@@ -38,7 +90,7 @@ test('new segments in one utterance update independently', () => {
 });
 
 test('legacy long records are split without inventing timestamps', () => {
-    const {context} = loadPage();
+    const { context } = loadPage();
     const result = JSON.parse(vm.runInContext(`JSON.stringify(displaySegments([
         {text:'第一句。第二句？第三句', timestamp:'00:00:05', utterance:0}
     ]))`, context));
@@ -47,7 +99,7 @@ test('legacy long records are split without inventing timestamps', () => {
 });
 
 test('timestamp switch redraws immediately', () => {
-    const {context, elements} = loadPage();
+    const { context, elements } = loadPage();
     vm.runInContext(`handleTranscription({text:'你好。', timestamp:'00:00:03', utterance:0, segment_id:0});`, context);
     const transcription = elements.get('transcription');
     assert.equal(transcription.children[0].children.length, 2);
@@ -57,7 +109,7 @@ test('timestamp switch redraws immediately', () => {
 });
 
 test('unconfirmed text is also readable in segment mode', () => {
-    const {context, elements} = loadPage();
+    const { context, elements } = loadPage();
     vm.runInContext(`partialText = '第一句。第二句？'; renderTranscription();`, context);
     const entries = elements.get('transcription').children;
     assert.equal(entries.length, 2);
@@ -65,7 +117,7 @@ test('unconfirmed text is also readable in segment mode', () => {
 });
 
 test('empty state and character count follow the transcript', () => {
-    const {context, elements} = loadPage();
+    const { context, elements } = loadPage();
     vm.runInContext('renderTranscription()', context);
     assert.equal(elements.get('emptyState').hidden, false);
     assert.equal(elements.get('transcriptCount').textContent, '0 字符');
@@ -73,3 +125,162 @@ test('empty state and character count follow the transcript', () => {
     assert.equal(elements.get('emptyState').hidden, true);
     assert.equal(elements.get('transcriptCount').textContent, '3 字符');
 });
+
+test('incremental partial update preserves existing confirmed DOM nodes', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`handleTranscription({text:'已确认内容。', timestamp:'00:00:01', utterance:0, segment_id:0});`, context);
+    const transcription = elements.get('transcription');
+    const firstNodeRef = transcription.children[0];
+    vm.runInContext(`handlePartialTranscription('正在说');`, context);
+    assert.strictEqual(transcription.children[0], firstNodeRef);
+    assert.equal(transcription.children.length, 2);
+    assert.equal(transcription.children[1].children[0].textContent, '正在说');
+    vm.runInContext(`handlePartialTranscription('正在说话');`, context);
+    assert.strictEqual(transcription.children[0], firstNodeRef);
+    assert.equal(transcription.children.length, 2);
+    assert.equal(transcription.children[1].children[0].textContent, '正在说话');
+});
+
+test('showToast escapes untrusted strings via textContent without innerHTML', () => {
+    const { context, toastContainer } = loadPage();
+    const payload = '<img src=x onerror=alert(1)>';
+    vm.runInContext(`showToast(${JSON.stringify(payload)}, 'error');`, context);
+    assert.equal(toastContainer.children.length, 1);
+    const toast = toastContainer.children[0];
+    assert.equal(toast._innerHTML, undefined);
+    const body = toast.children[1];
+    assert.equal(body.textContent, payload);
+});
+
+test('model status controls start button availability and retry button', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`applyModelStatus({status: 'loading', loading_model: 'small', backend: 'mlx', device: 'metal'});`, context);
+    assert.equal(elements.get('startBtn').disabled, true);
+    assert.equal(elements.get('retryModelBtn').hidden, true);
+
+    vm.runInContext(`applyModelStatus({status: 'error', model: 'small', error: 'offline', backend: 'mlx', device: 'metal'});`, context);
+    assert.equal(elements.get('startBtn').disabled, true);
+    assert.equal(elements.get('retryModelBtn').hidden, false);
+
+    vm.runInContext(`applyModelStatus({status: 'ready', model: 'small', backend: 'mlx', device: 'metal'});`, context);
+    assert.equal(elements.get('startBtn').disabled, false);
+    assert.equal(elements.get('modelStatusBar').hidden, true);
+});
+
+test('audio level updates meter widths cleanly', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`isRunning = true; hasSystemDevice = true; systemAudioEnabled = true; updateAudioLevels({mic: 0.65, system: 0.3});`, context);
+    assert.equal(elements.get('micMeterFill').style.width, '65%');
+    assert.equal(elements.get('systemMeterFill').style.width, '30%');
+    assert.equal(elements.get('micLevelHint').textContent, '收音中');
+});
+
+test('parseFilenameFromHeader extracts quoted filename or uses fallback', () => {
+    const { context } = loadPage();
+    assert.equal(
+        vm.runInContext(`parseFilenameFromHeader('attachment; filename="whisprrt_20261202.srt"', 'fallback.srt')`, context),
+        'whisprrt_20261202.srt'
+    );
+    assert.equal(
+        vm.runInContext(`parseFilenameFromHeader(null, 'fallback.txt')`, context),
+        'fallback.txt'
+    );
+});
+
+test('speaker badge renders for dual-channel transcripts', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`handleTranscription({text:'我来汇报。', timestamp:'00:00:01', utterance:0, segment_id:0, speaker:'me'});
+        handleTranscription({text:'好的请讲。', timestamp:'00:00:03', utterance:1, segment_id:1, speaker:'system'});`, context);
+    const entries = elements.get('transcription').children;
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].children[1].textContent, '我');
+    assert.equal(entries[1].children[1].textContent, '对方');
+});
+
+test('pause and resume update pause button visibility and label', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`updateStatus(true, false, 0);`, context);
+    assert.equal(elements.get('pauseBtn').hidden, false);
+    assert.equal(elements.get('pauseBtnText').textContent, '暂停');
+
+    vm.runInContext(`updateStatus(true, true, 12);`, context);
+    assert.equal(elements.get('pauseBtnText').textContent, '继续');
+    assert.equal(elements.get('recordingTime').textContent, '00:00:12');
+
+    vm.runInContext(`updateStatus(false, false);`, context);
+    assert.equal(elements.get('pauseBtn').hidden, true);
+});
+
+test('file progress bar updates across decoding, transcribing, and done stages', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`handleFileProgress({stage:'decoding', percent:5, filename:'demo.mp3'});`, context);
+    assert.equal(elements.get('fileProgressBar').hidden, false);
+    assert.equal(elements.get('fileProgressFill').style.width, '5%');
+
+    vm.runInContext(`handleFileProgress({stage:'transcribing', percent:60, filename:'demo.mp3'});`, context);
+    assert.equal(elements.get('fileProgressPercent').textContent, '60%');
+
+    vm.runInContext(`handleFileProgress({stage:'done', percent:100, filename:'demo.mp3'});`, context);
+    assert.equal(elements.get('fileProgressPercent').textContent, '100%');
+});
+
+test('history drawer renders items safely via textContent', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`historySessions = [{id: 1, title: '<script>alert(1)</script>', source: 'file', preview: '测试内容', char_count: 4, duration_seconds: 10, updated_at: '2026-12-02T15:00:00'}]; renderHistoryList();`, context);
+    const list = elements.get('historyList');
+    assert.equal(list.children.length, 1);
+    const titleNode = list.children[0].children[0].children[0].children[0];
+    assert.equal(titleNode.textContent, '<script>alert(1)</script>');
+    assert.equal(list.children[0]._innerHTML, undefined);
+});
+
+test('audio source switches sync right panel, quick buttons, and muted live status', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`isRunning = true; applyAudioSourcesState({has_system_device: true, mic_enabled: false, system_enabled: false});`, context);
+    assert.equal(elements.get('micToggleSwitch').checked, false);
+    assert.equal(elements.get('systemToggleSwitch').checked, false);
+    assert.equal(elements.get('quickMicBtn').className.includes('is-muted'), true);
+    assert.equal(elements.get('status-text').textContent, '所有音频源已静音');
+
+    vm.runInContext(`applyAudioSourcesState({has_system_device: true, mic_enabled: false, system_enabled: true});`, context);
+    assert.equal(elements.get('systemToggleSwitch').checked, true);
+    assert.equal(elements.get('quickSystemBtn').className.includes('is-system'), true);
+    assert.equal(elements.get('status-text').textContent, '正在转写...');
+});
+
+test('index.html includes brand favicon, help modal, custom dialog, and no bottom help-card', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
+    assert.match(html, /rel="icon"[^>]*href="\/static\/favicon\.svg"/);
+    assert.match(html, /id="helpModal"/);
+    assert.match(html, /id="appDialog"/);
+    assert.doesNotMatch(html, /class="help-card"/);
+});
+
+test('custom modal dialog resolves prompt and confirm without native window dialogs', async () => {
+    const { context, elements } = loadPage();
+    const promptPromise = vm.runInContext(
+        `openAppDialog({mode: 'prompt', title: '重命名记录', defaultValue: '旧标题', confirmText: '保存名称'});`,
+        context
+    );
+    assert.equal(elements.get('appDialog').hidden, false);
+    assert.equal(elements.get('appDialogInput').value, '旧标题');
+    elements.get('appDialogInput').value = '新会议纪要';
+    vm.runInContext(`confirmAppDialog();`, context);
+    assert.equal(await promptPromise, '新会议纪要');
+    assert.equal(elements.get('appDialog').hidden, true);
+
+    const confirmPromise = vm.runInContext(
+        `openAppDialog({mode: 'confirm', title: '确认删除记录', danger: true});`,
+        context
+    );
+    assert.equal(elements.get('appDialogInput').hidden, true);
+    vm.runInContext(`confirmAppDialog();`, context);
+    assert.equal(await confirmPromise, true);
+});
+
+test('showToast deduplicates repeated messages cleanly', () => {
+    const { context, toastContainer } = loadPage();
+    vm.runInContext(`showToast('重复提示', 'info'); showToast('重复提示', 'info');`, context);
+    assert.equal(toastContainer.children.length, 1);
+});
+

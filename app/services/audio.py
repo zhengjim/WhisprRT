@@ -1,8 +1,25 @@
 """
 音频处理服务
 """
+import numpy as np
 import sounddevice as sd
 from app.core.logging import logger
+
+
+def resample_audio(indata, source_rate, target_rate):
+    """线性重采样，兼容不支持 16kHz 原生采样的外接声卡或虚拟设备。"""
+    audio = np.asarray(indata, dtype=np.float32)
+    if source_rate == target_rate or audio.shape[0] == 0:
+        return audio
+    ratio = float(target_rate) / float(source_rate)
+    out_frames = max(1, int(round(audio.shape[0] * ratio)))
+    src_x = np.linspace(0.0, 1.0, num=audio.shape[0], endpoint=False)
+    dst_x = np.linspace(0.0, 1.0, num=out_frames, endpoint=False)
+    if audio.ndim == 1:
+        return np.interp(dst_x, src_x, audio).astype(np.float32)
+    channels = [np.interp(dst_x, src_x, audio[:, ch]) for ch in range(audio.shape[1])]
+    return np.stack(channels, axis=1).astype(np.float32)
+
 
 class AudioService:
     """音频服务类"""
@@ -194,22 +211,45 @@ class AudioService:
         available = int(info["max_input_channels"])
         return max(1, min(preferred, available))
     
+    def refresh_devices(self):
+        """刷新系统音频设备列表（用于热插拔耳机/麦克风）。"""
+        try:
+            if hasattr(sd, "_terminate") and hasattr(sd, "_initialize"):
+                sd._terminate()
+                sd._initialize()
+            # 确认之前选中的设备 ID 仍然合法
+            devices = sd.query_devices()
+            if self.current_device is not None and (
+                self.current_device >= len(devices) or devices[self.current_device]["max_input_channels"] <= 0
+            ):
+                self.current_device = None
+                self.use_real_microphone_if_default_is_virtual()
+            if self.system_device is not None and (
+                self.system_device >= len(devices) or devices[self.system_device]["max_input_channels"] <= 0
+            ):
+                self.system_device = self.find_loopback_device()
+        except Exception as exc:
+            logger.warning("刷新音频设备状态失败，直接重新查询: %s", exc)
+        return self.get_devices()
+
     def create_input_stream(self, samplerate, channels, dtype, callback, blocksize, device="unset"):
         """
-        创建音频输入流
+        创建音频输入流；当硬件不支持目标采样率时自动回退到设备默认采样率并重采样。
         
         Args:
-            samplerate: 采样率
+            samplerate: 目标采样率
             channels: 通道数
             dtype: 数据类型
             callback: 回调函数
-            blocksize: 块大小
+            blocksize: 目标块大小
+            device: 设备ID
             
         Returns:
             InputStream: 音频输入流
         """
         if device == "unset":
             device = self.current_device
+        device_info = None
         try:
             if device is None:
                 device_info = sd.query_devices(kind="input")
@@ -219,14 +259,41 @@ class AudioService:
         except Exception as e:
             logger.error(f"读取输入设备名称失败: {str(e)}")
 
-        return sd.InputStream(
-            samplerate=samplerate, 
-            channels=channels, 
-            dtype=dtype,
-            callback=callback, 
-            blocksize=blocksize, 
-            device=device
-        )
+        try:
+            return sd.InputStream(
+                samplerate=samplerate,
+                channels=channels,
+                dtype=dtype,
+                callback=callback,
+                blocksize=blocksize,
+                device=device,
+            )
+        except Exception as exc:
+            native_rate = None
+            if isinstance(device_info, dict):
+                raw_rate = device_info.get("default_samplerate")
+                if raw_rate:
+                    native_rate = int(round(float(raw_rate)))
+            if not native_rate or native_rate == samplerate:
+                raise
+            logger.warning(
+                "设备不支持 %dHz 采样率（%s），自动回退到 %dHz 并实时重采样",
+                samplerate, exc, native_rate,
+            )
+            native_blocksize = max(1, int(round(blocksize * native_rate / samplerate)))
+
+            def resampled_callback(indata, frames, time_info, status):
+                converted = resample_audio(indata, native_rate, samplerate)
+                callback(converted, len(converted), time_info, status)
+
+            return sd.InputStream(
+                samplerate=native_rate,
+                channels=channels,
+                dtype=dtype,
+                callback=resampled_callback,
+                blocksize=native_blocksize,
+                device=device,
+            )
 
 # 创建全局音频服务实例
 audio_service = AudioService()

@@ -50,18 +50,21 @@ class BackendTests(unittest.TestCase):
         self.modules["faster_whisper"].WhisperModel = FakeModel
         from huggingface_hub.errors import LocalEntryNotFoundError
         def missing_cache(*args, **kwargs):
-            raise LocalEntryNotFoundError("not cached")
+            if kwargs.get("local_files_only"):
+                raise LocalEntryNotFoundError("not cached")
+            return f"downloaded/{args[0]}"
         self.modules["faster_whisper.utils"].download_model = missing_cache
         self.modules["ctranslate2"].get_cuda_device_count = lambda: 0
 
     def test_apple_silicon_loads_mlx_only_and_uses_word_alignment(self):
         seen = []
         self.modules["mlx_whisper"].transcribe = lambda audio, **kw: seen.append(kw) or {"segments": []}
-        with patch.object(self.backend, "_cached_mlx_path", return_value=None):
+        with patch.object(self.backend, "_cached_mlx_path", return_value=None), \
+             patch("huggingface_hub.snapshot_download", return_value="downloaded/mlx"):
             service = self.backend.WhisperService(system="Darwin", machine="arm64")
         self.assertEqual((service.backend, service.device), ("mlx", "metal"))
         service.transcribe(np.zeros(100), "auto")
-        self.assertEqual(seen[-1]["path_or_hf_repo"], "mlx-community/whisper-large-v3-turbo")
+        self.assertEqual(seen[-1]["path_or_hf_repo"], "downloaded/mlx")
         self.assertIsNone(seen[-1]["language"])
         self.assertTrue(seen[-1]["word_timestamps"])
         self.assertEqual(seen[-1]["sample_len"], 128)
@@ -88,15 +91,19 @@ class BackendTests(unittest.TestCase):
             (Path(temp) / "config.json").touch()
             with patch("huggingface_hub.snapshot_download", return_value=temp):
                 self.backend.WhisperService(system="Darwin", machine="arm64")
-        self.assertEqual(seen[0]["path_or_hf_repo"], "mlx-community/whisper-large-v3-turbo")
+        self.assertEqual(seen[0]["path_or_hf_repo"], temp)
 
     def test_mlx_attempts_download_when_no_cache_exists(self):
         from huggingface_hub.errors import LocalEntryNotFoundError
         seen = []
         self.modules["mlx_whisper"].transcribe = lambda audio, **kw: seen.append(kw) or {"segments": []}
-        with patch("huggingface_hub.snapshot_download", side_effect=LocalEntryNotFoundError("not cached")):
+        def download(*args, **kwargs):
+            if kwargs.get("local_files_only"):
+                raise LocalEntryNotFoundError("not cached")
+            return "downloaded/mlx"
+        with patch("huggingface_hub.snapshot_download", side_effect=download):
             self.backend.WhisperService(system="Darwin", machine="arm64")
-        self.assertEqual(seen[0]["path_or_hf_repo"], "mlx-community/whisper-large-v3-turbo")
+        self.assertEqual(seen[0]["path_or_hf_repo"], "downloaded/mlx")
 
     def test_windows_without_cuda_uses_cpu_and_normalises_words(self):
         service = self.backend.WhisperService(system="Windows", machine="AMD64")
@@ -120,7 +127,36 @@ class BackendTests(unittest.TestCase):
             (Path(temp) / "config.json").touch()
             self.modules["faster_whisper.utils"].download_model = lambda model, **kw: temp
             self.backend.WhisperService(system="Windows", machine="AMD64")
-            self.assertEqual(self.instances[0].model, "large-v3-turbo")
+            self.assertEqual(self.instances[0].model, temp)
+
+    def test_missing_mlx_model_download_failure_explains_how_to_prepare_it(self):
+        with patch.object(self.backend, "_cached_mlx_path", return_value=None), \
+             patch("huggingface_hub.snapshot_download", side_effect=OSError("connection refused")):
+            with self.assertLogs("test-backend", level="INFO") as logs:
+                with self.assertRaises(self.backend.ModelDownloadError) as raised:
+                    self.backend.WhisperService(system="Darwin", machine="arm64")
+        self.assertIn("首次使用需要联网", " ".join(logs.output))
+        self.assertIn("mlx-community/whisper-large-v3-turbo", str(raised.exception))
+        self.assertIn("connection refused", str(raised.exception))
+        self.assertIn("README", str(raised.exception))
+
+    def test_faster_download_failure_does_not_retry_on_cpu(self):
+        self.modules["ctranslate2"].get_cuda_device_count = lambda: 1
+        self.backend._cuda_libraries_available = lambda _: True
+        calls = []
+        def fail(model, **kwargs):
+            calls.append(kwargs)
+            if kwargs.get("local_files_only"):
+                from huggingface_hub.errors import LocalEntryNotFoundError
+                raise LocalEntryNotFoundError("not cached")
+            raise OSError("offline")
+        self.modules["faster_whisper.utils"].download_model = fail
+        with self.assertRaises(self.backend.ModelDownloadError) as raised:
+            self.backend.WhisperService(system="Windows", machine="AMD64")
+        self.assertIn("large-v3-turbo", str(raised.exception))
+        self.assertIn("offline", str(raised.exception))
+        self.assertEqual(len(calls), 2)
+        self.assertFalse(self.instances)
 
     def test_windows_cuda_load_failure_retries_cpu(self):
         self.modules["ctranslate2"].get_cuda_device_count = lambda: 1
@@ -167,6 +203,22 @@ class BackendTests(unittest.TestCase):
         for system, machine in (("Darwin", "x86_64"), ("Linux", "x86_64")):
             service = self.backend.WhisperService(system=system, machine=machine, preload=False)
             self.assertEqual(service.backend, "faster-whisper")
+            self.assertEqual(service.status, "idle")
+            self.assertFalse(service.is_ready)
+
+    def test_transcribe_before_load_raises_clear_error(self):
+        service = self.backend.WhisperService(system="Windows", machine="AMD64", preload=False)
+        with self.assertRaises(RuntimeError):
+            service.transcribe(np.zeros(100), "zh")
+
+    def test_initial_load_failure_sets_error_status_and_preserves_error_message(self):
+        self.modules["faster_whisper"].WhisperModel = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom"))
+        service = self.backend.WhisperService(system="Windows", machine="AMD64", preload=False)
+        with self.assertRaises(RuntimeError):
+            service.load_model("small")
+        self.assertEqual(service.status, "error")
+        self.assertFalse(service.is_ready)
+        self.assertIn("boom", service.load_error)
 
 
 if __name__ == "__main__":

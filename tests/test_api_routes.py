@@ -1,0 +1,277 @@
+import asyncio
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+
+def _asgi_request(app, method, path, query_string="", body=b"", headers=None):
+    async def _run():
+        req_headers = []
+        if headers:
+            req_headers = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in headers.items()]
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method.upper(),
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("ascii"),
+            "query_string": query_string.encode("ascii"),
+            "headers": req_headers,
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 8000),
+        }
+        sent_body = False
+
+        async def receive():
+            nonlocal sent_body
+            if not sent_body:
+                sent_body = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        status = None
+        resp_headers = {}
+        chunks = []
+
+        async def send(message):
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                resp_headers.update(
+                    {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in message.get("headers", [])}
+                )
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        await app(scope, receive, send)
+        return status, resp_headers, b"".join(chunks)
+
+    return asyncio.run(_run())
+
+
+def _asgi_websocket_initial(app, path="/ws"):
+    async def _run():
+        scope = {
+            "type": "websocket",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "scheme": "ws",
+            "path": path,
+            "raw_path": path.encode("ascii"),
+            "query_string": b"",
+            "headers": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 8000),
+            "subprotocols": [],
+        }
+        messages_in = [{"type": "websocket.connect"}, {"type": "websocket.disconnect", "code": 1000}]
+        sent = []
+
+        async def receive():
+            if messages_in:
+                return messages_in.pop(0)
+            return {"type": "websocket.disconnect", "code": 1000}
+
+        async def send(message):
+            sent.append(message)
+
+        await app(scope, receive, send)
+        return sent
+
+    return asyncio.run(_run())
+
+
+class ApiRouteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ["WHISPRRT_SKIP_PRELOAD"] = "1"
+        from app.main import app
+        from app.services.transcription import transcription_service
+        from app.services.whisper import whisper_service
+
+        cls.app = app
+        cls.transcription_service = transcription_service
+        cls.whisper_service = whisper_service
+
+    def setUp(self):
+        self.transcription_service.running = False
+        self.transcription_service.transcript = []
+        self.transcription_service.partial_text = ""
+
+    def test_index_renders_clean_html(self):
+        status, _, body = _asgi_request(self.app, "GET", "/")
+        text = body.decode("utf-8")
+        self.assertEqual(status, 200)
+        self.assertIn("/static/app.js", text)
+        self.assertNotIn("bootstrap-icons.css", text)
+
+    def test_state_changing_endpoints_require_post(self):
+        for endpoint in ("/start", "/stop", "/clear"):
+            status, _, _ = _asgi_request(self.app, "GET", endpoint)
+            self.assertEqual(status, 405, f"GET {endpoint} should be rejected")
+        status, _, body = _asgi_request(self.app, "POST", "/clear")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["status"], "cleared")
+
+    def test_models_endpoint_reports_status(self):
+        status, _, body = _asgi_request(self.app, "GET", "/models")
+        self.assertEqual(status, 200)
+        parsed = json.loads(body)
+        self.assertIn("models", parsed)
+        self.assertIn("status", parsed)
+        self.assertIn("backend", parsed)
+
+    def test_save_endpoint_streams_requested_format(self):
+        self.transcription_service.transcript = [
+            {
+                "text": "测试句子。",
+                "timestamp": "00:00:01",
+                "start_seconds": 1.0,
+                "end_seconds": 2.5,
+                "utterance": 0,
+                "segment_id": 0,
+            }
+        ]
+        status, headers, body = _asgi_request(self.app, "GET", "/save", query_string="format=srt")
+        self.assertEqual(status, 200)
+        self.assertIn("00:00:01,000 --> 00:00:02,500", body.decode("utf-8"))
+        self.assertIn(".srt", headers["content-disposition"])
+
+        status, headers, body = _asgi_request(self.app, "GET", "/save", query_string="format=md")
+        self.assertEqual(status, 200)
+        self.assertIn("测试句子。", body.decode("utf-8"))
+        self.assertIn(".md", headers["content-disposition"])
+
+        status, _, _ = _asgi_request(self.app, "GET", "/save", query_string="format=pdf")
+        self.assertEqual(status, 400)
+
+    def test_websocket_sends_initial_model_status(self):
+        events = _asgi_websocket_initial(self.app)
+        self.assertEqual(events[0]["type"], "websocket.accept")
+        payload = json.loads(events[1]["text"])
+        self.assertEqual(payload["event"], "status")
+        self.assertEqual(payload["data"]["status"], "connected")
+        self.assertIn("model_status", payload["data"])
+
+    def test_change_model_rejects_unsupported_model(self):
+        status, _, body = _asgi_request(
+            self.app,
+            "POST",
+            "/change_model",
+            body=json.dumps({"model": "non-existent"}).encode("utf-8"),
+            headers={"content-type": "application/json"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["status"], "error")
+
+    def test_start_when_model_not_ready_returns_friendly_error(self):
+        with patch.object(self.whisper_service, "status", "loading"), \
+             patch.object(self.whisper_service, "model", None), \
+             patch.object(self.whisper_service, "repo_id", None):
+            status, _, body = _asgi_request(self.app, "POST", "/start")
+        self.assertEqual(status, 200)
+        parsed = json.loads(body)
+        self.assertEqual(parsed["status"], "error")
+        self.assertIn("加载中", parsed["message"])
+
+    def test_sessions_crud_and_segment_edit_routes(self):
+        from app.api.endpoints import sessions as sessions_endpoint
+        from app.services.storage import StorageService
+
+        mem_storage = StorageService(db_path=":memory:")
+        self.addCleanup(mem_storage.close)
+        sid = mem_storage.create_session(title="原始会议", source="live", model="small", language="zh")
+        mem_storage.save_segments(
+            sid,
+            [{"segment_id": 0, "timestamp": "00:00:01", "start_seconds": 1.0, "end_seconds": 2.0, "speaker": "me", "text": "旧错字", "utterance": 0}],
+            duration_seconds=2.0,
+        )
+
+        with patch.object(sessions_endpoint, "storage_service", mem_storage), \
+             patch.object(self.transcription_service, "storage", mem_storage):
+            status, _, body = _asgi_request(self.app, "GET", "/sessions")
+            self.assertEqual(status, 200)
+            self.assertEqual(len(json.loads(body)["sessions"]), 1)
+
+            status, _, body = _asgi_request(self.app, "POST", f"/sessions/{sid}/load")
+            self.assertEqual(status, 200)
+            self.assertEqual(self.transcription_service.current_session_id, sid)
+
+            status, _, body = _asgi_request(
+                self.app,
+                "PATCH",
+                f"/sessions/{sid}",
+                body=json.dumps({"title": "修订会议"}).encode("utf-8"),
+                headers={"content-type": "application/json"},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["title"], "修订会议")
+
+            status, _, body = _asgi_request(
+                self.app,
+                "PATCH",
+                f"/sessions/{sid}/segments/0",
+                body=json.dumps({"text": "已修正正文"}).encode("utf-8"),
+                headers={"content-type": "application/json"},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(self.transcription_service.transcript[0]["text"], "已修正正文")
+
+            status, _, body = _asgi_request(self.app, "DELETE", f"/sessions/{sid}")
+            self.assertEqual(status, 200)
+            self.assertEqual(mem_storage.list_sessions(), [])
+
+    def test_pause_resume_and_file_upload_validation(self):
+        status, _, body = _asgi_request(self.app, "POST", "/pause")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["status"], "error")
+
+        status, _, body = _asgi_request(self.app, "POST", "/resume")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["status"], "error")
+
+        with patch.object(self.whisper_service, "status", "ready"), \
+             patch.object(self.whisper_service, "model", object()), \
+             patch.object(self.whisper_service, "repo_id", "cached"):
+            status, _, body = _asgi_request(
+                self.app,
+                "POST",
+                "/transcribe_file",
+                query_string="filename=notes.exe",
+                body=b"fake",
+                headers={"content-type": "application/octet-stream"},
+            )
+            self.assertEqual(status, 400)
+            self.assertIn("不支持", json.loads(body)["message"])
+
+    def test_audio_sources_can_toggle_live_while_running(self):
+        self.transcription_service.running = True
+        try:
+            status, _, body = _asgi_request(
+                self.app,
+                "POST",
+                "/audio_sources",
+                body=json.dumps({"mic_enabled": False}).encode("utf-8"),
+                headers={"content-type": "application/json"},
+            )
+            self.assertEqual(status, 200)
+            parsed = json.loads(body)
+            self.assertEqual(parsed["status"], "success")
+            self.assertFalse(parsed["mic_enabled"])
+            self.assertFalse(self.transcription_service.mic_enabled)
+        finally:
+            self.transcription_service.mic_enabled = True
+            self.transcription_service.running = False
+
+    def test_favicon_returns_svg(self):
+        status, headers, body = _asgi_request(self.app, "GET", "/favicon.ico")
+        self.assertEqual(status, 200)
+        self.assertIn("image/svg+xml", headers.get("content-type", ""))
+        self.assertIn(b"<svg", body)
+
+
+if __name__ == "__main__":
+    unittest.main()
