@@ -1,0 +1,119 @@
+import importlib.util
+import logging
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class BackendTests(unittest.TestCase):
+    def setUp(self):
+        self.modules = {name: types.ModuleType(name) for name in
+                        ("app", "app.core", "app.core.logging", "app.config", "faster_whisper", "ctranslate2", "mlx_whisper")}
+        for name in ("app", "app.core"):
+            self.modules[name].__path__ = []
+        self.modules["app.core.logging"].logger = logging.getLogger("test-backend")
+        config = self.modules["app.config"]
+        config.DEFAULT_MODEL = "large-v3-turbo"
+        config.SAMPLE_RATE = 16000
+        config.MLX_REPOS = {"large-v3-turbo": "mlx-community/whisper-large-v3-turbo", "small": "mlx-small"}
+        config.ANTI_HALLUCINATION_CONFIG = {
+            "temperature": 0.0, "no_speech_threshold": 0.6,
+            "condition_on_previous_text": False, "compression_ratio_threshold": 2.4,
+            "log_prob_threshold": -1.0, "initial_prompt": "中文",
+        }
+        self.patcher = patch.dict(sys.modules, self.modules)
+        self.patcher.start()
+        self.addCleanup(self.patcher.stop)
+        spec = importlib.util.spec_from_file_location("asr_backend_under_test", ROOT / "app/services/asr_backend.py")
+        self.backend = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.backend)
+        self.instances = []
+        owner = self
+
+        class FakeModel:
+            def __init__(self, model, device, compute_type):
+                self.model, self.device, self.compute_type = model, device, compute_type
+                self.calls = []
+                owner.instances.append(self)
+            def transcribe(self, audio, **kwargs):
+                self.calls.append(kwargs)
+                word = types.SimpleNamespace(word="你好", start=0.1, end=0.7)
+                seg = types.SimpleNamespace(text="你好", avg_logprob=-0.2, start=0.1, end=0.7, words=[word])
+                return iter([seg]), {"language": kwargs["language"]}
+        self.modules["faster_whisper"].WhisperModel = FakeModel
+        self.modules["ctranslate2"].get_cuda_device_count = lambda: 0
+
+    def test_apple_silicon_loads_mlx_only_and_uses_word_alignment(self):
+        seen = []
+        self.modules["mlx_whisper"].transcribe = lambda audio, **kw: seen.append(kw) or {"segments": []}
+        service = self.backend.WhisperService(system="Darwin", machine="arm64")
+        self.assertEqual((service.backend, service.device), ("mlx", "metal"))
+        service.transcribe(np.zeros(100), "auto")
+        self.assertEqual(seen[-1]["path_or_hf_repo"], "mlx-community/whisper-large-v3-turbo")
+        self.assertIsNone(seen[-1]["language"])
+        self.assertTrue(seen[-1]["word_timestamps"])
+        self.assertFalse(self.instances)
+
+    def test_windows_without_cuda_uses_cpu_and_normalises_words(self):
+        service = self.backend.WhisperService(system="Windows", machine="AMD64")
+        self.assertEqual((service.backend, service.device), ("faster-whisper", "cpu"))
+        segments, _ = service.transcribe(np.zeros(100), "zh")
+        self.assertEqual(segments[0].words, [{"word": "你好", "start": 0.1, "end": 0.7}])
+        self.assertEqual(self.instances[0].compute_type, "int8")
+        self.assertTrue(self.instances[0].calls[-1]["word_timestamps"])
+
+    def test_windows_cuda_load_failure_retries_cpu(self):
+        self.modules["ctranslate2"].get_cuda_device_count = lambda: 1
+        self.backend._cuda_libraries_available = lambda _: True
+        fake = self.modules["faster_whisper"].WhisperModel
+        def construct(model, device, compute_type):
+            if device == "cuda":
+                raise RuntimeError("CUDA missing")
+            return fake(model, device, compute_type)
+        self.modules["faster_whisper"].WhisperModel = construct
+        service = self.backend.WhisperService(system="Windows", machine="AMD64")
+        self.assertEqual(service.device, "cpu")
+        self.assertEqual(self.instances[0].device, "cpu")
+
+    def test_windows_cuda_missing_dll_uses_cpu_without_trying_gpu(self):
+        self.modules["ctranslate2"].get_cuda_device_count = lambda: 1
+        with patch.object(self.backend.ctypes, "WinDLL", side_effect=OSError("missing cudnn"), create=True):
+            service = self.backend.WhisperService(system="Windows", machine="AMD64")
+        self.assertEqual(service.device, "cpu")
+        self.assertEqual([model.device for model in self.instances], ["cpu"])
+
+    def test_windows_cuda_inference_failure_retries_same_audio_on_cpu(self):
+        self.modules["ctranslate2"].get_cuda_device_count = lambda: 1
+        self.backend._cuda_libraries_available = lambda _: True
+        service = self.backend.WhisperService(system="Windows", machine="AMD64")
+        self.assertEqual(service.device, "cuda")
+        def fail(*args, **kwargs):
+            raise RuntimeError("CUDA driver error")
+        service.model.transcribe = fail
+        segments, _ = service.transcribe(np.zeros(100), "zh")
+        self.assertEqual(service.device, "cpu")
+        self.assertEqual(segments[0].text, "你好")
+
+    def test_failed_model_switch_preserves_previous_model(self):
+        service = self.backend.WhisperService(system="Windows", machine="AMD64")
+        previous = service.model
+        self.modules["faster_whisper"].WhisperModel = lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("load failed"))
+        with self.assertRaises(RuntimeError):
+            service.load_model("small")
+        self.assertIs(service.model, previous)
+        self.assertEqual(service.model_name, "large-v3-turbo")
+
+    def test_intel_mac_and_linux_use_faster_whisper(self):
+        for system, machine in (("Darwin", "x86_64"), ("Linux", "x86_64")):
+            service = self.backend.WhisperService(system=system, machine=machine, preload=False)
+            self.assertEqual(service.backend, "faster-whisper")
+
+
+if __name__ == "__main__":
+    unittest.main()

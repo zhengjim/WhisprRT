@@ -340,8 +340,9 @@
                                 <option value="tiny">tiny - 最小模型，速度最快</option>
                                 <option value="base">base - 基础模型，速度快</option>
                                 <option value="small">small - 小型模型，平衡</option>
-                                <option value="large-v3-turbo" selected>large-v3-turbo - Apple GPU，精度高</option>
+                                <option value="large-v3-turbo" selected>large-v3-turbo - 大型模型，精度高</option>
                             </select>
+                            <div id="backendInfo" class="device-info">正在检测推理设备...</div>
                         </div>
                         
                         <div class="form-group">
@@ -405,6 +406,7 @@
         const statusIndicator = document.getElementById('status-indicator');
         const statusText = document.getElementById('status-text');
         const modelSelect = document.getElementById('modelSelect');
+        const backendInfo = document.getElementById('backendInfo');
         const languageSelect = document.getElementById('languageSelect');
         const showTimestampCheckbox = document.getElementById('showTimestamp');
         const deviceSelect = document.getElementById('deviceSelect');
@@ -502,6 +504,10 @@
                         break;
                     case 'status':
                         handleStatus(data.data);
+                        break;
+                    case 'backend':
+                        updateBackendInfo(data.data);
+                        showToast('推理设备已切换为 CPU', 'info');
                         break;
                     case 'timestamp_setting':
                         handleTimestampSetting(data.data);
@@ -750,6 +756,7 @@
                 if (data.model) {
                     modelSelect.value = data.model;
                 }
+                updateBackendInfo(data);
                 if (data.language) {
                     languageSelect.value = data.language;
                 }
@@ -992,14 +999,23 @@
                 .then(response => response.json())
                 .then(data => {
                     if (data.status === 'success') {
+                        updateBackendInfo(data);
                         showToast(data.message, 'success');
                     } else {
+                        if (data.current) modelSelect.value = data.current;
+                        updateBackendInfo(data);
                         showToast(data.message, 'error');
                     }
                 })
                 .catch(error => {
                     showToast('请求错误: ' + error, 'error');
                 });
+        }
+
+        function updateBackendInfo(data) {
+            if (!data.backend || !data.device) return;
+            const device = {metal: 'Apple GPU (Metal)', cuda: 'NVIDIA GPU (CUDA)', cpu: 'CPU'}[data.device] || data.device;
+            backendInfo.textContent = `推理设备：${device} · ${data.backend}`;
         }
 
         // 切换语言

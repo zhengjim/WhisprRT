@@ -24,7 +24,9 @@ def get_models():
     """返回可用的模型列表"""
     return {
         "models": AVAILABLE_MODELS,
-        "current": whisper_service.model_name
+        "current": whisper_service.model_name,
+        "backend": whisper_service.backend,
+        "device": whisper_service.device,
     }
 
 @router.post('/change_model')
@@ -48,9 +50,12 @@ def change_model(request: ModelRequest):
     
     try:
         whisper_service.load_model(model_name)
-        return {"status": "success", "message": f"已切换到模型: {model_name}"}
+        return {"status": "success", "message": f"已切换到模型: {model_name}",
+                "backend": whisper_service.backend, "device": whisper_service.device}
     except Exception as e:
-        return {"status": "error", "message": f"切换模型失败: {str(e)}"}
+        return {"status": "error", "message": f"切换模型失败: {str(e)}",
+                "current": whisper_service.model_name, "backend": whisper_service.backend,
+                "device": whisper_service.device}
 
 @router.post('/change_language')
 def change_language(request: LanguageRequest):

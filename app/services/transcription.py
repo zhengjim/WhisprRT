@@ -316,8 +316,16 @@ class TranscriptionService:
     def listen_loop(self):
         """Capture continuously, then drain all captured audio before stopping."""
         logger.info("开始语音转写线程")
+
+        def transcribe(audio):
+            previous_device = whisper_service.device
+            result = whisper_service.transcribe(self.prepare_audio(audio), self.current_language)
+            if whisper_service.device != previous_device:
+                self.emit("backend", {"backend": whisper_service.backend, "device": whisper_service.device})
+            return result
+
         engine = StreamingTranscriber(
-            lambda audio: whisper_service.transcribe(self.prepare_audio(audio), self.current_language),
+            transcribe,
             self._publish_stream,
             sample_rate=SAMPLE_RATE,
         )

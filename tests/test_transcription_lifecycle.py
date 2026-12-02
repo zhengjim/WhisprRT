@@ -27,7 +27,7 @@ def load_service():
                                             silence_threshold=0.01, zcr_threshold=0.15)
     config.HALLUCINATION_PATTERNS = []
     audio = types.SimpleNamespace(current_device=None, system_device=None)
-    model = types.SimpleNamespace()
+    model = types.SimpleNamespace(device="metal", backend="mlx")
     packages["app.services.audio"].audio_service = audio
     packages["app.services.whisper"].whisper_service = model
     with patch.dict(sys.modules, packages):

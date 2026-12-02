@@ -43,7 +43,7 @@
 
 ### 前置要求
 
-- **Python**：3.10 或更高版本
+- **Python**：3.13 或更高版本；Apple Silicon Mac 需使用原生 arm64 Python
 - **uv**：推荐的 Python 包管理工具（[安装指南](https://github.com/astral-sh/uv)）
 - **操作系统**：Windows、MacOS 或 Linux
 
@@ -87,6 +87,16 @@
 
 默认使用 `large-v3-turbo` 模型，兼顾速度与准确性。性能较低的设备可切换其他模型（详见[模型选择](#模型选择)）。
 
+程序会自动选择推理设备，网页设置中可查看实际使用的设备：
+
+- Apple Silicon Mac：使用 MLX 和 Apple GPU。
+- Windows：使用 faster-whisper；检测到可用的 NVIDIA CUDA 时优先使用 GPU，否则使用 CPU。
+- Intel Mac 和 Linux：使用 faster-whisper；CUDA 可用时优先使用 GPU，否则使用 CPU。
+
+Windows 使用 NVIDIA GPU 需要兼容的 NVIDIA 驱动及 CUDA 12、cuDNN 9 运行库；如运行库不完整会回退 CPU。可参考 [faster-whisper 的 GPU 环境说明](https://github.com/SYSTRAN/faster-whisper#gpu) 配置 DLL。没有 NVIDIA 显卡也可以使用 CPU，实时速度取决于电脑性能。
+
+第一次加载某个模型通常需要联网下载；准备好模型和依赖后，转写可以离线运行。不同后端使用不同格式的模型文件，分别需要下载一次。
+
 ---
 
 ## 使用示例
@@ -108,13 +118,14 @@ https://i.imgur.com/LbsAucR.gif
 
 ## 模型选择
 
-WhisprRT 默认使用 `large-v3-turbo` 模型，推荐优先使用。如果需要切换模型，可在配置文件中调整：
+WhisprRT 默认使用 `large-v3-turbo` 模型，也可以在网页中切换：
 
 | 模型              | 性能要求 | 转写速度 | 准确性 |
 |-------------------|----------|----------|--------|
-| large-v3-turbo    | 中等     | 快       | 高     |
-| medium            | 低       | 中       | 中     |
-| small             | 极低     | 慢       | 低     |
+| large-v3-turbo    | 高       | 取决于设备 | 高     |
+| small             | 中       | 较快     | 中     |
+| base              | 较低     | 快       | 较低   |
+| tiny              | 低       | 更快     | 低     |
 
 > **提示**：实时转写对性能敏感，建议根据硬件选择合适的模型。
 
@@ -180,7 +191,7 @@ python test_anti_hallucination.py
 不需要，WhisprRT 100% 离线运行，音频数据不上传，保护隐私。
 
 ### 2. 如何选择适合的模型？
-优先使用 `large-v3-turbo`，性能不足时可尝试 `medium` 或 `small` 模型。
+优先使用 `large-v3-turbo`，性能不足时可尝试 `small` 或更轻量的模型。
 
 ### 3. 为什么转写速度慢？
 可能原因：

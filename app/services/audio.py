@@ -11,6 +11,8 @@ class AudioService:
         "blackhole",
         "soundflower",
         "loopback",
+        "vb-audio",
+        "vb-cable",
         "ishot",
         "iflyrec",
         "内录",

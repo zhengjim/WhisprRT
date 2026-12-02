@@ -25,6 +25,8 @@ async def websocket_endpoint(websocket: WebSocket):
             "data": {
                 'status': 'connected',
                 'model': whisper_service.model_name,
+                'backend': whisper_service.backend,
+                'device': whisper_service.device,
                 'language': transcription_service.current_language,
                 'running': transcription_service.running,
                 'stopping': transcription_service.stop_requested.is_set(),
