@@ -149,12 +149,19 @@ async def generate_meeting_summary(request: SummaryGenerateRequest):
     except RuntimeError as exc:
         return JSONResponse(status_code=502, content={"status": "error", "message": str(exc)})
 
+    summaries_map = {resolved["preset"]: summary}
     if resolved["session_id"] is not None:
-        storage_service.update_session_summary(resolved["session_id"], summary)
+        storage_service.update_session_summary(
+            resolved["session_id"], summary, preset=resolved["preset"]
+        )
+        saved_session = storage_service.get_session(resolved["session_id"])
+        if saved_session and isinstance(saved_session.get("summaries"), dict):
+            summaries_map = saved_session["summaries"]
 
     return {
         "status": "success",
         "summary": summary,
+        "summaries": summaries_map,
         "preset": resolved["preset"],
         "api_format": resolved["api_format"],
         "model": resolved["model"],
@@ -195,9 +202,15 @@ async def stream_meeting_summary(request: SummaryGenerateRequest):
             if stop_event.is_set():
                 return
             full_summary = "".join(chunks).strip()
+            summaries_map = {resolved["preset"]: full_summary} if full_summary else {}
             if resolved["session_id"] is not None and full_summary:
-                storage_service.update_session_summary(resolved["session_id"], full_summary)
-            loop.call_soon_threadsafe(queue.put_nowait, ("done", full_summary))
+                storage_service.update_session_summary(
+                    resolved["session_id"], full_summary, preset=resolved["preset"]
+                )
+                saved_session = storage_service.get_session(resolved["session_id"])
+                if saved_session and isinstance(saved_session.get("summaries"), dict):
+                    summaries_map = saved_session["summaries"]
+            loop.call_soon_threadsafe(queue.put_nowait, ("done", (full_summary, summaries_map)))
         except Exception as exc:
             if not stop_event.is_set():
                 loop.call_soon_threadsafe(queue.put_nowait, ("error", str(exc)))
@@ -211,8 +224,10 @@ async def stream_meeting_summary(request: SummaryGenerateRequest):
                 if kind == "delta":
                     yield _sse_event("delta", {"delta": value})
                 elif kind == "done":
+                    full_summary, summaries_map = value
                     yield _sse_event("done", {
-                        "summary": value,
+                        "summary": full_summary,
+                        "summaries": summaries_map,
                         "preset": resolved["preset"],
                         "api_format": resolved["api_format"],
                         "model": resolved["model"],

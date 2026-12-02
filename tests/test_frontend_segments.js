@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function loadPage() {
+    const i18nScript = fs.readFileSync(path.join(__dirname, '../static/i18n.js'), 'utf8');
     const script = fs.readFileSync(path.join(__dirname, '../static/app.js'), 'utf8');
     class Element {
         constructor(tagName = 'div') {
@@ -35,12 +36,16 @@ function loadPage() {
             }
         }
         setAttribute(k, v) { this.attributes[k] = String(v); }
+        getAttribute(k) { return this.attributes[k] ?? null; }
         addEventListener() {}
     }
     const elements = new Map();
     const toastContainer = new Element('div');
     toastContainer.className = 'toast-container';
+    const documentElement = new Element('html');
     const document = {
+        documentElement,
+        title: '',
         getElementById(id) {
             if (!elements.has(id)) elements.set(id, new Element());
             return elements.get(id);
@@ -73,8 +78,9 @@ function loadPage() {
         setInterval() { return 1; },
         URL,
     });
+    vm.runInContext(i18nScript, context);
     vm.runInContext(script, context);
-    return { context, elements, toastContainer };
+    return { context, elements, toastContainer, document, store };
 }
 
 test('index.html loads app.js and does not depend on bootstrap assets', () => {
@@ -420,6 +426,122 @@ test('history drawer shows AI summary badge and new recording button resets work
     assert.equal(elements.get('summaryReadyDot').hidden, true);
     assert.equal(elements.get('recordingTime').textContent, '00:00:00');
 });
+
+test('saving AI gateway config auto-collapses the config panel and exposes collapse controls', async () => {
+    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
+    assert.match(html, /id="collapseLlmConfigBtn"/);
+    assert.match(html, /class="icon icon-xs details-chevron"/);
+
+    const { context, elements } = loadPage();
+    elements.get('llmConfigDetails').open = true;
+    elements.get('llmBaseUrlInput').value = 'https://gateway.example.com/v1';
+    elements.get('llmModelInput').value = 'claude-sonnet-4-5';
+    context.fetch = () => Promise.resolve({
+        json: () => Promise.resolve({
+            status: 'success',
+            settings: {
+                llm: {
+                    base_url: 'https://gateway.example.com/v1',
+                    api_format: 'anthropic-messages',
+                    model: 'claude-sonnet-4-5',
+                    has_api_key: true,
+                    preset: 'meeting',
+                },
+            },
+        }),
+    });
+    vm.runInContext(`saveLlmSettings();`, context);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(elements.get('llmConfigDetails').open, false);
+});
+
+test('app.css enforces global [hidden] hiding and readable dark-mode hover styles', () => {
+    const css = fs.readFileSync(path.join(__dirname, '../static/app.css'), 'utf8');
+    assert.match(css, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+    assert.match(css, /:root\[data-theme="dark"\]\s+\.transcript-text\.is-editable:hover/);
+    assert.match(css, /:root\[data-theme="dark"\]\s+\.segment-inline-input/);
+});
+
+test('AI summary presets store and display meeting, brief, and polish independently without overwriting', () => {
+    const { context, elements } = loadPage();
+    vm.runInContext(`
+        selectSummaryPreset('brief', false);
+        setCurrentSummary('- 要点 A\\n- 要点 B', '要点速览已保存', 'brief');
+        selectSummaryPreset('meeting', false);
+    `, context);
+    // 切到未生成的会议纪要 Tab 应展示空态，且要点速览内容未被抹掉
+    assert.equal(elements.get('summaryEmpty').hidden, false);
+    assert.equal(elements.get('summaryOutputWrap').hidden, true);
+    assert.equal(elements.get('summaryReadyDot').hidden, false);
+
+    vm.runInContext(`
+        setCurrentSummary('## 完整会议纪要', '会议纪要已保存', 'meeting');
+        selectSummaryPreset('brief', false);
+    `, context);
+    // 切回要点速览 Tab，原先生成的要点速览依然完整保留
+    assert.equal(elements.get('summaryEmpty').hidden, true);
+    assert.equal(elements.get('summaryOutput').textContent, '- 要点 A\n- 要点 B');
+
+    vm.runInContext(`selectSummaryPreset('meeting', false);`, context);
+    assert.equal(elements.get('summaryOutput').textContent, '## 完整会议纪要');
+});
+
+test('i18n dictionary covers all HTML and JS keys symmetrically in zh and en', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
+    const js = fs.readFileSync(path.join(__dirname, '../static/app.js'), 'utf8');
+    const i18nJs = fs.readFileSync(path.join(__dirname, '../static/i18n.js'), 'utf8');
+    assert.ok(html.includes('/static/i18n.js'));
+    assert.ok(html.includes('id="langToggleBtn"'));
+
+    const sandbox = { window: {} };
+    vm.runInNewContext(i18nJs, sandbox);
+    const dict = sandbox.window.WHISPRRT_I18N;
+    assert.ok(dict && dict.zh && dict.en);
+    assert.deepEqual(Object.keys(dict.zh).sort(), Object.keys(dict.en).sort());
+
+    const used = new Set();
+    for (const m of html.matchAll(/data-i18n(?:-(?:placeholder|title))?="([^"]+)"/g)) used.add(m[1]);
+    for (const m of js.matchAll(/\bt\(\s*['"]([^'"]+)['"]/g)) used.add(m[1]);
+    for (const key of used) {
+        assert.ok(key in dict.zh, `Missing zh translation for key: ${key}`);
+        assert.ok(key in dict.en, `Missing en translation for key: ${key}`);
+    }
+});
+
+test('toggleUiLanguage switches CN/EN dynamically, persists preference, and updates UI labels', () => {
+    const { context, elements, document, store } = loadPage();
+    vm.runInContext(`
+        applyModelStatus({status:'ready', model:'small', backend:'faster-whisper', device:'cpu'});
+        handleTranscription({text:'Hello', timestamp:'00:00:01', utterance:0, segment_id:0, speaker:'me'});
+        handleTranscription({text:'World', timestamp:'00:00:02', utterance:0, segment_id:1, speaker:'system'});
+        toggleUiLanguage();
+    `, context);
+
+    assert.equal(store.get('whisprrt_ui_lang'), 'en');
+    assert.equal(document.documentElement.lang, 'en');
+    assert.equal(elements.get('langToggleText').textContent, '中文');
+    assert.equal(elements.get('startBtnText').textContent, 'Start');
+    assert.equal(elements.get('transcriptCount').textContent, '10 chars');
+    assert.equal(elements.get('transcriptTitle').textContent, 'Transcript');
+
+    const entries = elements.get('transcription').children;
+    assert.equal(entries[0].children.find(c => c.className.includes('speaker-me')).textContent, 'Me');
+    assert.equal(entries[1].children.find(c => c.className.includes('speaker-system')).textContent, 'Other');
+
+    // 切换回简体中文
+    vm.runInContext(`toggleUiLanguage();`, context);
+    assert.equal(store.get('whisprrt_ui_lang'), 'zh');
+    assert.equal(document.documentElement.lang, 'zh-CN');
+    assert.equal(elements.get('langToggleText').textContent, 'EN');
+    assert.equal(elements.get('startBtnText').textContent, '开始转写');
+    assert.equal(elements.get('transcriptCount').textContent, '10 字符');
+    const zhEntries = elements.get('transcription').children;
+    assert.equal(zhEntries[0].children.find(c => c.className.includes('speaker-me')).textContent, '我');
+    assert.equal(zhEntries[1].children.find(c => c.className.includes('speaker-system')).textContent, '对方');
+});
+
+
+
 
 
 

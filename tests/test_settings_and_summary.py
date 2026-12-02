@@ -391,10 +391,20 @@ class StorageSummaryMigrationTests(unittest.TestCase):
             self.assertTrue(storage.update_session_summary(1, "## 会议要点\n完成迁移"))
             session = storage.get_session(1)
             self.assertEqual(session["summary"], "## 会议要点\n完成迁移")
+            self.assertEqual(session["summaries"]["meeting"], "## 会议要点\n完成迁移")
 
-            listed = storage.list_sessions(query="完成迁移")
+            # 分别生成要点速览与口语润色，互不覆盖已保存的会议纪要
+            self.assertTrue(storage.update_session_summary(1, "- 要点一\n- 要点二", preset="brief"))
+            self.assertTrue(storage.update_session_summary(1, "润色后的书面表达。", preset="polish"))
+            updated = storage.get_session(1)
+            self.assertEqual(updated["summaries"]["meeting"], "## 会议要点\n完成迁移")
+            self.assertEqual(updated["summaries"]["brief"], "- 要点一\n- 要点二")
+            self.assertEqual(updated["summaries"]["polish"], "润色后的书面表达。")
+
+            listed = storage.list_sessions(query="要点一")
             self.assertEqual(len(listed), 1)
             self.assertTrue(listed[0]["has_summary"])
+            self.assertCountEqual(listed[0]["summary_presets"], ["meeting", "brief", "polish"])
 
 
 if __name__ == "__main__":

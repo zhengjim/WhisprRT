@@ -42,6 +42,13 @@ async def websocket_endpoint(websocket: WebSocket):
             }
         })
         if transcription_service.running or transcription_service.transcript:
+            snapshot_summary = ""
+            snapshot_summaries = {}
+            if transcription_service.storage is not None and transcription_service.current_session_id is not None:
+                saved = transcription_service.storage.get_session(transcription_service.current_session_id)
+                if saved:
+                    snapshot_summary = saved.get("summary", "")
+                    snapshot_summaries = saved.get("summaries") or {}
             await websocket.send_json({
                 "event": "transcript_snapshot",
                 "data": {
@@ -49,6 +56,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     "partial": transcription_service.partial_text,
                     "session_id": transcription_service.current_session_id,
                     "session_title": transcription_service.current_session_title,
+                    "summary": snapshot_summary,
+                    "summaries": snapshot_summaries,
                 },
             })
         # 保持连接

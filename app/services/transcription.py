@@ -800,6 +800,7 @@ class TranscriptionService:
             "session_id": self.current_session_id,
             "session_title": self.current_session_title,
             "summary": session.get("summary", ""),
+            "summaries": session.get("summaries") or {},
         })
         return {"status": "success", "session": session}
 

@@ -2,6 +2,7 @@
 本地 SQLite 会话与转写记录持久化服务
 """
 import atexit
+import json
 import os
 import sqlite3
 import threading
@@ -9,6 +10,31 @@ from datetime import datetime
 from pathlib import Path
 
 from app.core.logging import logger
+
+VALID_SUMMARY_PRESETS = ("meeting", "brief", "polish")
+
+
+def _parse_summaries(raw_summaries, legacy_summary=""):
+    """将数据库中的 summaries JSON 解析为 {preset: text} 字典，并兼容老版本单列 summary。"""
+    result = {}
+    if isinstance(raw_summaries, dict):
+        parsed = raw_summaries
+    elif isinstance(raw_summaries, str) and raw_summaries.strip():
+        try:
+            parsed = json.loads(raw_summaries)
+        except json.JSONDecodeError:
+            parsed = {}
+    else:
+        parsed = {}
+
+    if isinstance(parsed, dict):
+        for key, val in parsed.items():
+            if key in VALID_SUMMARY_PRESETS and isinstance(val, str) and val.strip():
+                result[key] = val.strip()
+
+    if not result and isinstance(legacy_summary, str) and legacy_summary.strip():
+        result["meeting"] = legacy_summary.strip()
+    return result
 
 
 def _default_db_path():
@@ -62,7 +88,8 @@ class StorageService:
                     duration_seconds REAL NOT NULL DEFAULT 0,
                     segment_count INTEGER NOT NULL DEFAULT 0,
                     char_count INTEGER NOT NULL DEFAULT 0,
-                    summary TEXT NOT NULL DEFAULT ''
+                    summary TEXT NOT NULL DEFAULT '',
+                    summaries TEXT NOT NULL DEFAULT '{}'
                 );
 
                 CREATE TABLE IF NOT EXISTS segments (
@@ -89,6 +116,8 @@ class StorageService:
             }
             if "summary" not in cols:
                 self._conn.execute("ALTER TABLE sessions ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
+            if "summaries" not in cols:
+                self._conn.execute("ALTER TABLE sessions ADD COLUMN summaries TEXT NOT NULL DEFAULT '{}'")
             self._conn.commit()
 
     def close(self):
@@ -169,11 +198,11 @@ class StorageService:
                     SELECT DISTINCT s.*
                     FROM sessions s
                     LEFT JOIN segments seg ON seg.session_id = s.id
-                    WHERE s.title LIKE ? OR seg.text LIKE ? OR s.summary LIKE ?
+                    WHERE s.title LIKE ? OR seg.text LIKE ? OR s.summary LIKE ? OR s.summaries LIKE ?
                     ORDER BY s.updated_at DESC, s.id DESC
                     LIMIT ?
                     """,
-                    (like, like, like, limit),
+                    (like, like, like, like, limit),
                 ).fetchall()
             else:
                 rows = self._conn.execute(
@@ -198,8 +227,11 @@ class StorageService:
                 ).fetchall()
                 preview = " ".join(r["text"] for r in preview_row)[:90]
                 item = dict(row)
+                summaries_map = _parse_summaries(item.get("summaries"), item.get("summary", ""))
                 item["preview"] = preview
-                item["has_summary"] = bool(str(item.get("summary") or "").strip())
+                item["summaries"] = summaries_map
+                item["summary_presets"] = list(summaries_map.keys())
+                item["has_summary"] = bool(summaries_map)
                 results.append(item)
             return results
 
@@ -220,6 +252,10 @@ class StorageService:
                 (session_id,),
             ).fetchall()
             data = dict(row)
+            summaries_map = _parse_summaries(data.get("summaries"), data.get("summary", ""))
+            data["summaries"] = summaries_map
+            if not (data.get("summary") or "").strip() and summaries_map:
+                data["summary"] = next(iter(summaries_map.values()))
             data["segments"] = [dict(r) for r in seg_rows]
             return data
 
@@ -258,12 +294,31 @@ class StorageService:
             self._conn.commit()
             return True
 
-    def update_session_summary(self, session_id, summary):
-        """保存或更新指定历史会话的 AI 会议纪要。"""
+    def update_session_summary(self, session_id, summary, preset="meeting"):
+        """按模板独立保存或更新指定历史会话的 AI 会议纪要，互不覆盖其它模板。"""
+        target_preset = preset if preset in VALID_SUMMARY_PRESETS else "meeting"
+        clean_summary = str(summary or "").strip()
         with self._lock:
+            row = self._conn.execute(
+                "SELECT summary, summaries FROM sessions WHERE id = ?",
+                (int(session_id),),
+            ).fetchone()
+            if row is None:
+                return False
+            summaries_map = _parse_summaries(row["summaries"], row["summary"])
+            if clean_summary:
+                summaries_map[target_preset] = clean_summary
+            else:
+                summaries_map.pop(target_preset, None)
+            primary_summary = clean_summary or next(iter(summaries_map.values()), "")
             cur = self._conn.execute(
-                "UPDATE sessions SET summary = ?, updated_at = ? WHERE id = ?",
-                (str(summary or ""), _now_iso(), int(session_id)),
+                "UPDATE sessions SET summary = ?, summaries = ?, updated_at = ? WHERE id = ?",
+                (
+                    primary_summary,
+                    json.dumps(summaries_map, ensure_ascii=False),
+                    _now_iso(),
+                    int(session_id),
+                ),
             )
             self._conn.commit()
             return cur.rowcount > 0

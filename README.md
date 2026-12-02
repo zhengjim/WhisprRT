@@ -2,40 +2,43 @@
 
 简体中文 | [English](README_EN.md)
 
-**本地实时语音转写与会议纪要工作台。** 在浏览器里记录麦克风和电脑播放的声音，适合会议、课程、访谈和日常语音笔记。
+**本地实时语音转写与会议纪要工作台。** 在浏览器里实时记录麦克风和电脑播放的声音，也支持拖入本地音视频文件离线转写，适合会议、课程、访谈与日常语音笔记。
 
-WhisprRT 使用 Whisper 模型在本机进行推理，网页通过本地服务接收转写结果。首次使用模型时需要下载权重；依赖和所需模型准备好之后，可以**完全离线**转写，并可对接本机 Ollama / LM Studio 一键生成会议纪要。
+WhisprRT 使用 Whisper 模型在本机推理（Apple Silicon 自动启用 MLX Metal GPU，Windows / Linux / Intel Mac 使用 faster-whisper）。首次使用下载好权重后即可**完全离线**运行，所有记录保存在本机，并可按需对接本机 Ollama / LM Studio 或任意 OpenAI / Anthropic 兼容 AI 网关实时流式生成会议纪要。
 
-![WhisprRT 桌面界面](static/screenshot.jpg)
+![WhisprRT 主界面（浅色模式）](static/screenshot.jpg)
 
-## 功能
+## 核心功能
 
-- **实时转写、暂停续写与随时静音**：边听边显示文字；浅色文字是暂时结果，确认后会进入正文；录音中途支持**暂停 / 继续**，并可随时单独开启或静音**麦克风**与**电脑音频**而不中断当前会话。
-- **双音源与自动说话人标注**：选择麦克风并可同时接入电脑音频回环设备；双音源开启时基于通道能量自动标注 **`[我]` / `[对方]`**，并提供实时音频电平条、设备热刷新与非 16kHz 硬件自动重采样。
-- **离线音视频文件转写**：支持点击导入或直接拖入 `.mp3` / `.wav` / `.m4a` / `.mp4` / `.flac` / `.ogg` / `.webm` 等文件进行本地离线转写，并实时展示进度。
-- **专业热词定制与偏好记忆**：支持填写专业术语、产品名或人名作为识别提示词；模型、语言、热词与 AI 接口配置自动持久化在本机 `~/.whisprrt/settings.json`（权限 `0600`）。
-- **本地 AI 会议纪要**：内置「会议纪要 / 要点速览 / 口语润色」三种模板，零额外依赖对接本机 **Ollama / LM Studio** 或任意 OpenAI 兼容接口，支持**一键探测本机模型**与 **SSE 实时流式输出**，生成结果自动随历史记录存档并导出 Markdown。
-- **正文内查找、深色模式与快捷键**：支持 `Ctrl/⌘ + K` 在长会议记录中即时检索高亮与跳转、一键切换护眼深色模式，以及 `Space` / `Alt+M` / `Alt+S` 等高效键盘快捷键。
-- **CLI 离线批处理与健康检查**：除了浏览器工作台，还支持 `whisprrt transcribe <音视频文件> -f srt -o out.srt` 直接从终端离线转写导出，并提供 `GET /health` 探活端点。
-- **本地历史库、在线校对与多格式导出**：每次转写自动归档至本地 SQLite 数据库（`~/.whisprrt/whisprrt.db`），支持全文检索、重命名、点击段落文字在线改错字，以及内存流导出 **TXT / Markdown / SRT 字幕 / JSON**。
-- **本地推理、后台预热与缓存管理**：Apple Silicon 使用 MLX；其他平台使用 faster-whisper，并根据可用硬件选择设备。支持后台预热模型，并可在界面直接查看各模型本地缓存大小、一键清理闲置权重。
-- **多语种幻觉抑制**：结合语音活动检测、重叠音频窗口，以及针对中英文已知片尾字幕幻觉和异常连续重复的过滤机制。
+- **实时转写、暂停续写与随时静音**：边听边显示文字；浅色文字为临时识别结果，确认后进入正文。录音中途支持**暂停 / 继续**（暂停时自动确认当前句），并可随时单独开启或静音**麦克风**与**电脑音频**，不中断当前会话。
+- **双音源混合与自动说话人标注**：支持同时采集麦克风与电脑回环音频（BlackHole / VB-CABLE），基于双声道能量自动标注 **`[我]` / `[对方]`**；内置实时音频电平条、设备热刷新与非 16kHz 硬件自动重采样。
+- **离线音视频文件转写**：点击工具栏「导入文件」或直接把 `.mp3` / `.wav` / `.m4a` / `.mp4` / `.flac` / `.ogg` / `.webm` 等文件拖进转写区即可本地离线转写，并实时展示进度条。
+- **专业热词定制与偏好持久化**：可在右侧填写专业术语、产品名或人名（逗号分隔）提升识别准确度；模型、语言、热词与本地 AI 接口配置自动保存到 `~/.whisprrt/settings.json`（文件权限 `0600`，API Key 脱敏不回传）。
+- **AI 会议纪要（多协议网关 · 流式输出）**：内置「会议纪要 / 要点速览 / 口语润色」三种模板，零额外依赖对接本机 **Ollama / LM Studio** 及任意 **OpenAI（`chat/completions`）或 Anthropic（`messages`）** 兼容 AI 网关；支持**一键探测模型**、**SSE 实时流式输出**与中途停止，结果自动持久化并跟随历史记录保存，支持复制或导出 Markdown。
+- **本地历史库、新建录音与多格式导出**：每次录音与文件转写自动归档至本地 SQLite 数据库（`~/.whisprrt/whisprrt.db`），支持**一键新建空白录音**（不删历史）、按标题/转写正文/AI 纪要全文搜索、重命名、点击任意分段文字在线改错字，以及内存流导出 **TXT / Markdown / SRT 字幕 / JSON**。
+- **正文内查找、深色模式与键盘快捷键**：支持 `Ctrl/⌘ + K` 在当前转写正文中即时检索高亮并逐条跳转；顶部栏一键切换**浅色 / 深色**护眼主题；内置一套高频键盘快捷键与「使用指南」弹窗。
+- **后台预热与本地模型缓存管理**：启动服务后网页即时可用，模型在后台异步预热并实时同步状态；支持在页面直接查看各模型本机磁盘占用，一键安全清理闲置模型缓存。
+- **CLI 离线批处理与健康检查**：除 Web 工作台外，支持终端命令行直接离线转写音视频并导出，同时提供 `GET /health` 探活端点。
+- **多语种幻觉抑制**：结合语音活动检测（VAD）、重叠滑动窗口以及中英文常见片尾字幕幻觉和极端重复循环过滤，减少静音或噪声下的异常输出。
 
-识别延迟和准确度会受到模型、硬件、音源和背景噪声影响。Whisper 并非原生逐字流式模型，临时结果可能变化，最终结果也可能有错字或漏字。
+> 识别延迟和准确度受模型大小、硬件性能、音源质量与背景噪声影响。Whisper 并非原生逐字流式模型，临时结果可能会被后续上下文修正，重要内容建议结合原始音频核验。
+
+## 界面预览
+
+| 深色模式与正文查找高亮 | 本地 AI 会议纪要（流式生成） |
+| --- | --- |
+| ![WhisprRT 深色模式与正文查找](static/screenshot_dark.jpg) | ![WhisprRT 本地 AI 会议纪要抽屉](static/screenshot_summary.jpg) |
 
 ## 快速开始
 
 ### 环境要求
 
 - macOS、Windows 或 Linux，Python **3.13 或更高版本**。
-- 推荐使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 管理 Python 环境和依赖。
-- 可用的麦克风或音频输入设备；使用电脑音频还需要配置虚拟音频设备。
-- Apple Silicon Mac 请使用原生 arm64 Python，以便使用 MLX 和 Apple GPU。
-- 安装依赖和首次加载每个模型通常需要联网，并预留下载空间。
+- 推荐使用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 管理虚拟环境与依赖。
+- 可用的麦克风；如需同时录制电脑播放的声音，需配置虚拟回环音频设备（见下文）。
+- Apple Silicon Mac 请使用原生 `arm64` Python，以便自动启用 MLX 与 Apple GPU。
 
 ### 安装与启动
-
-在终端运行：
 
 ```bash
 git clone https://github.com/zhengjim/WhisprRT.git
@@ -44,23 +47,32 @@ uv sync
 uv run whisprrt --open
 ```
 
-浏览器会自动打开 **http://127.0.0.1:8000**（也可以通过 `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000` 启动）。服务启动后会在后台加载默认的 `large-v3-turbo` 模型，网页右上与模型区会实时显示加载进度，就绪后即可点击「开始转写」；按 `Ctrl+C` 停止服务。
+浏览器将自动打开 **http://127.0.0.1:8000**（也可以通过 `uv run uvicorn app.main:app --host 127.0.0.1 --port 8000` 启动）。服务启动后会在后台异步加载模型，页面状态栏与右侧模型区会实时提示进度，模型就绪后即可点击「开始转写」；按 `Ctrl+C` 停止服务。
 
-常用命令行参数：
+### 命令行（CLI）用法
 
 ```bash
-# 指定端口、默认模型或国内 Hugging Face 镜像
-uv run whisprrt --port 8000 --model small --hf-mirror https://hf-mirror.com --open
+# 查看版本号
+uv run whisprrt --version
+
+# 指定端口、启动模型、语言或国内 Hugging Face 镜像
+uv run whisprrt --port 8000 --model small --language zh --hf-mirror https://hf-mirror.com --open
+
+# 允许局域网设备访问（默认仅监听 127.0.0.1）
+uv run whisprrt --host 0.0.0.0 --port 8000
 
 # 命令行直接离线转写本地音视频文件（支持 txt / md / srt / json）
-uv run whisprrt transcribe meeting.mp4 --model small -f srt -o meeting.srt
+uv run whisprrt transcribe meeting.mp4 --model small --language zh -f srt -o meeting.srt
+
+# 临时传入专业热词并直接打印到标准输出
+uv run whisprrt transcribe interview.m4a --hotwords "WhisprRT,Kubernetes" -f md
 ```
 
-默认只监听本机 `127.0.0.1:8000`，避免局域网设备未授权访问麦克风或转写记录；如需局域网访问，可显式传入 `--host 0.0.0.0`（或设置环境变量 `WHISPRRT_HOST` / `WHISPRRT_PORT`）。
+服务运行期间可通过 `GET http://127.0.0.1:8000/health` 获取服务版本、模型加载状态、后端与推理设备信息，便于桌面启动脚本或进程监控探活。
 
-### 提前下载模型与离线使用
+### 提前下载模型与完全离线使用
 
-Git 仓库不包含模型权重。首次启动或切换到尚未缓存的模型时，程序会尝试从 Hugging Face 下载，终端会显示提示；网络不可用或无法访问仓库时，下载会失败，服务启动也可能无法完成。使用前可以先联网运行 `uv sync`，再按平台预下载默认模型：
+仓库不包含模型权重。首次使用某模型时会从 Hugging Face 自动下载（如国内访问较慢可传入 `--hf-mirror https://hf-mirror.com`）。如需部署到完全离线环境，可先在联网机器预下载对应平台的权重：
 
 **Apple Silicon Mac（MLX）：**
 
@@ -74,130 +86,135 @@ uv run python -c "from huggingface_hub import snapshot_download; print(snapshot_
 uv run python -c "from faster_whisper.utils import download_model; print(download_model('large-v3-turbo'))"
 ```
 
-命令完成后会输出模型缓存路径。默认存放位置由 Hugging Face 缓存配置决定；使用其他模型时，还需分别准备其对应权重。下载完成后，可以在目标电脑上验证离线加载：
+验证离线运行：
 
 ```bash
-# macOS / Linux；--no-sync 使用已经安装好的依赖
-HF_HUB_OFFLINE=1 uv run --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000
+# macOS / Linux
+HF_HUB_OFFLINE=1 uv run --no-sync whisprrt --open
 ```
 
 ```powershell
 # Windows PowerShell
 $env:HF_HUB_OFFLINE = "1"
-uv run --no-sync uvicorn app.main:app --host 127.0.0.1 --port 8000
-# 停止服务后，恢复按需下载
+uv run --no-sync whisprrt --open
 Remove-Item Env:HF_HUB_OFFLINE
 ```
 
-如果目标电脑从未联网，可以在有网的电脑上预先下载**目标平台所需后端格式**的模型，再转移完整的 Hugging Face Hub 缓存。推荐在下载前通过 `HF_HUB_CACHE` 指定一个单独目录，在目标电脑启动服务前将该变量指向复制后的目录。复制时要保留缓存结构及其符号链接，或复制链接所指向的文件；只复制命令输出的 `snapshots` 子目录可能不完整。目标电脑还需要事先安装与其操作系统和 Python 版本匹配的项目依赖。MLX 和 faster-whisper 的模型格式不同，不能互相替代。
+如需跨机器迁移缓存，建议预下载和离线运行前均设置相同的 `HF_HUB_CACHE` 目录，并完整复制整个缓存目录（保留符号链接或真实文件）。注意 MLX 与 faster-whisper 权重格式不同，不能互用。
 
-例如，在项目目录中指定缓存目录（预下载和启动时都要设置）：
+## 日常使用指南
 
-```bash
-# macOS / Linux
-export HF_HUB_CACHE="$PWD/model-cache"
-```
+1. **配置音源**：在右侧「音频来源」选择麦克风；如需同步收录会议对方声音或视频播放声，先配置系统回环设备并在「电脑音频」中选中它。
+2. **调整识别偏好**：选择模型与语言（中文 / 英文 / 自动检测），按需填写「专业词 / 人名」提升专有名词识别率；展开「本地模型缓存」可随时查看各模型占用空间并清理闲置缓存。
+3. **实时转写与热静音**：点击「开始转写」开始收音；录音中可随时点击「暂停 / 继续」，或通过底部快捷按钮 / 右侧开关单独静音「麦」与「电脑」，不会中断当前会话。
+4. **查找、校对与历史归档**：点击「查找」（`Ctrl/⌘ + K`）在长转写正文中快速定位关键词；录音结束后点击任意分段文字即可直接改错字。每次转写都会自动归档到右上角「历史记录」，点击「清空画布」仅清空当前工作区，不会删除已归档的历史记录。
+5. **离线文件与多格式导出**：直接把音视频文件拖进左侧转写区即可离线转写；点击底部「导出」可在内存中即时下载 **TXT / Markdown / SRT 字幕 / JSON**。
 
-```powershell
-# Windows PowerShell
-$env:HF_HUB_CACHE = Join-Path (Get-Location) "model-cache"
-```
+### 键盘快捷键
 
-下载失败时，请检查网络、Hugging Face 的访问权限、磁盘空间和终端中的原始错误信息。如果已有缓存仍无法离线启动，检查运行服务时的缓存路径是否与下载时一致、缓存是否完整。
+焦点不在输入框内时可用：
 
-## 开始转写
-
-1. 在右侧选择**麦克风**。只记录麦克风时，将「电脑音频」设为「关闭」。
-2. 如需记录电脑播放的声音，先配置系统音频路由，再在「电脑音频」中选择对应的回环设备。
-3. 选择模型与语言，点击「开始转写」。语言选项为中文、英文和自动检测。
-4. 按需要切换「分段 / 连续」和时间戳。浅色的实时文字可能被后续识别修正。
-5. 点击「停止」，等待页面完成最后一段，再复制或选择格式（TXT / Markdown / SRT / JSON）点击「导出」。
-
-开始新的转写会清空当前转写记录；有需要保留的内容，请先导出。页面会在当前浏览器的本地存储中保留转写文本及界面偏好，但清除浏览器数据等操作可能移除它。点击「导出」会由服务端在内存中即时生成带时间戳的文件并下载，不再覆盖项目工作目录。项目不提供原始音频录制或恢复功能。
+| 快捷键 | 功能 |
+| --- | --- |
+| `Space` / `Alt+R` | 开始转写 / 暂停 / 继续 |
+| `Alt+M` | 随时开启或静音麦克风 |
+| `Alt+S` | 随时开启或静音电脑音频 |
+| `Ctrl+K` / `⌘+K` | 打开或关闭正文内查找 |
+| `Alt+A` | 打开或关闭 AI 会议纪要抽屉 |
+| `Alt+H` | 打开或关闭历史记录抽屉 |
+| `Esc` | 逐层关闭弹窗、抽屉或查找条 |
 
 ## 录制电脑音频
 
-电脑的扬声器输出不会自动进入麦克风。要转写视频、会议软件等电脑声音，需要将声音**送到虚拟音频设备**，并在 WhisprRT 中选择该设备。开启双音源后，WhisprRT 会混合转写并根据声道能量自动标注「我」（麦克风）与「对方」（电脑音频）。
+电脑扬声器声音不会自动进入麦克风，需将系统声音路由到虚拟声卡并在 WhisprRT 的「电脑音频」中选中该设备。双音源同时开启时，WhisprRT 会根据双通道能量自动标注 **`[我]`**（麦克风）与 **`[对方]`**（电脑音频）。
 
 ### macOS
 
-1. 安装 [BlackHole](https://github.com/ExistentialAudio/BlackHole)，按其说明完成系统授权。
-2. 打开「音频 MIDI 设置」，创建包含扬声器或耳机和 BlackHole 的「多输出设备」，并将系统声音输出切换到该设备。这样可以同时监听和向 BlackHole 送音。
-3. 在 WhisprRT 的「电脑音频」中选择相应的 BlackHole 设备，在「麦克风」中选择真实麦克风。
-4. 播放声音并开始转写。若没有文字，检查系统输出是否确实包含所选 BlackHole，以及系统是否允许运行服务的终端访问麦克风。
+1. 安装 [BlackHole](https://github.com/ExistentialAudio/BlackHole) 并完成系统权限授权。
+2. 打开「音频 MIDI 设置」，新建包含耳机/扬声器与 BlackHole 的「多输出设备」，并将系统声音输出切换到该多输出设备。
+3. 在 WhisprRT 右侧「电脑音频」选择对应 BlackHole，「麦克风」选择真实麦克风，即可同时监听并双声道转写。
 
 ### Windows
 
-可使用 [VB-CABLE](https://vb-audio.com/Cable/) 等虚拟音频设备。按设备说明将需要转写的应用或系统输出路由到虚拟声卡，并在 WhisprRT 的「电脑音频」中选择相应的输入端。若还需通过耳机监听，请按虚拟声卡或 Windows 的设置说明配置监听；具体设备名称和路由方式依安装环境而定。
+安装 [VB-CABLE](https://vb-audio.com/Cable/) 等虚拟音频设备，将会议软件或系统输出路由至虚拟声卡，在 WhisprRT 的「电脑音频」中选择对应的 `CABLE Output` 即可；如需同时用耳机听声，按系统声音设置开启该设备侦听。
 
-## 模型与设备
+## AI 会议纪要（可选）
 
-页面可选择以下模型。速度和精度是一般取舍，实际表现取决于语言、音频质量及硬件。
+WhisprRT 支持对接本机运行的 [Ollama](https://ollama.com/)、[LM Studio](https://lmstudio.ai/)，也支持对接任意远程 / 自建 **OpenAI Chat Completions** 或 **Anthropic Messages** 兼容 AI 网关：
+
+1. 如使用本地模型，先安装并启动 Ollama（示例：`ollama pull qwen2.5:7b`）或 LM Studio；如使用云端/自建网关，准备好 Base URL 与 API Key。
+2. 在转写区顶部点击「AI 纪要」打开右侧抽屉，展开底部「AI 网关 / 接口配置」。
+3. 选择接口协议格式（`OpenAI 兼容 (chat/completions)` 或 `Anthropic 兼容 (messages)`），也可一键点击「Ollama / LM Studio / Anthropic」快速填入，再点击「探测模型」自动发现可用模型并点选保存（保存后配置区自动收起）。
+4. 选择「会议纪要」「要点速览」或「口语润色」，点击「生成纪要」即可流式实时生成（支持中途点击「停止」），生成完成后自动写入对应历史记录并在历史列表显示「AI 纪要」标识，支持随时回看、检索、复制或导出 `.md`。
+
+## 模型、硬件与本机数据
+
+### 可选模型与推理后端
 
 | 模型 | 适用情况 |
 | --- | --- |
-| `large-v3-turbo` | 默认模型，优先考虑识别效果，需要更强的硬件 |
-| `small` | 在速度与精度之间折中 |
-| `base` | 较轻量，适合资源有限的设备 |
-| `tiny` | 最轻量，通常更快，但识别精度较低 |
+| `large-v3-turbo` | 默认模型，综合精度与速度表现最佳，推荐 Apple Silicon 或独显设备 |
+| `small` | 速度与精度均衡，适合普通 CPU 设备日常使用 |
+| `base` | 较轻量，低配置设备适用 |
+| `tiny` | 最快最轻，适合快速预览或低功耗设备 |
 
-| 平台 | 推理后端 | 默认 `large-v3-turbo` 模型 |
+| 平台 | 推理后端 | 默认模型来源 |
 | --- | --- | --- |
-| Apple Silicon Mac | MLX，使用 Apple GPU（Metal） | [`mlx-community/whisper-large-v3-turbo`](https://huggingface.co/mlx-community/whisper-large-v3-turbo) |
-| Windows、Linux、Intel Mac 等 | faster-whisper；检测到可用 CUDA 时优先使用 GPU，否则使用 CPU | `large-v3-turbo`，由 faster-whisper 下载对应的 CTranslate2 格式权重 |
+| Apple Silicon Mac | MLX（Apple GPU / Metal） | [`mlx-community/whisper-large-v3-turbo`](https://huggingface.co/mlx-community/whisper-large-v3-turbo) |
+| Windows / Linux / Intel Mac | faster-whisper（优先 CUDA，无可用 GPU 时回退 CPU） | CTranslate2 格式权重（首次自动拉取） |
 
-MLX 权重是社区转换的 Whisper 权重，并非 OpenAI 原始模型仓库；faster-whisper 同样使用转换后的模型格式。不同后端的缓存不能直接通用，切换模型或平台可能需要重新下载。页面「识别模型」下方会显示实际使用的后端和设备。
+Windows 使用 NVIDIA GPU 需要兼容的驱动及 CUDA / cuDNN 运行库，详见 [faster-whisper GPU 文档](https://github.com/SYSTRAN/faster-whisper#gpu)。
 
-Windows 使用 NVIDIA GPU 需要兼容的驱动和 CUDA、cuDNN 运行库，具体要求请参考 [faster-whisper 的 GPU 安装说明](https://github.com/SYSTRAN/faster-whisper#gpu)。GPU 不可用时程序会尝试回退 CPU，速度取决于设备性能。
+### 本机存储位置与环境变量
 
-## 本地 AI 会议纪要（可选）
-
-WhisprRT 支持在不上传数据到云端的前提下，直接调用本机运行的 [Ollama](https://ollama.com/) 或 [LM Studio](https://lmstudio.ai/)（亦兼容任意 OpenAI Chat Completions 接口）自动提炼会议纪要：
-
-1. 安装并启动 Ollama，例如拉取中文表现优秀的本地模型：`ollama pull qwen2.5:7b`。
-2. 在 WhisprRT 主界面点击顶部「AI 纪要」，展开底部的「本地 AI 接口配置」，可点击「填入 Ollama」或「填入 LM Studio」一键填入地址并保存。
-3. 选择「会议纪要」「要点速览」或「口语润色」，点击「生成纪要」即可获得结构化 Markdown 纪要，结果会自动绑定到当前历史记录。
+| 路径 / 环境变量 | 说明 |
+| --- | --- |
+| `~/.whisprrt/whisprrt.db` | 本地 SQLite 历史会话与 AI 纪要库（可用 `WHISPRRT_DB_PATH` 自定义） |
+| `~/.whisprrt/settings.json` | 本地用户偏好与 AI 接口配置，POSIX 权限 `0600`（可用 `WHISPRRT_SETTINGS_PATH` 自定义） |
+| `WHISPRRT_HOST` / `WHISPRRT_PORT` | 自定义服务监听地址与端口（默认 `127.0.0.1` / `8000`） |
+| `HF_ENDPOINT` / `HF_HUB_CACHE` / `HF_HUB_OFFLINE` | Hugging Face 镜像源、模型缓存目录与离线模式开关 |
 
 ## 常见问题
 
 ### 为什么看见临时文字后又发生变化？
 
-实时显示的是尚未确认的识别结果。后续音频可能帮助模型修正它；停止后请等待最后一段处理完成。系统会尽量保留已识别内容，但不能保证没有漏字或错字。
+浅色文字是尚未确认的流式候选结果，后续音频进入上下文后模型会修正它；点击「停止」或「暂停」后会完成当前句的最终确认。
 
 ### 为什么没有转写，或听不到电脑的声音？
 
-先检查麦克风权限、输入设备和音量；转写电脑声音时，还要检查播放应用的输出是否送到了所选回环设备。只选择 BlackHole 或 VB-CABLE 本身并不会自动把声音送进去。
+先检查系统是否授予终端麦克风权限、右侧音频电平条是否有波动、以及麦克风/电脑音频开关是否处于开启状态；录制电脑音频时，还需确认播放应用已将声音输出至所选虚拟声卡（仅选中 BlackHole / VB-CABLE 不会自动接管系统输出）。
 
 ### 为什么转写会落后？
 
-模型推理跟不上输入时，页面可能提示正在追赶。可以尝试更小的模型，或检查页面显示的推理设备是否符合预期。停止时程序会继续处理已采集的待处理音频，等待时间取决于积压量和硬件。
+当推理速度慢于实时语速时页面会提示追赶进度。建议切换至 `small` / `base` 模型，或核对右侧「识别模型」下方显示的推理设备是否已命中 GPU。
 
 ### 为什么会出现广告或重复文字？
 
-Whisper 有时会在静音、噪声或难以识别的音频上生成不存在的内容。项目对已知完整字幕和极端重复做了过滤，但过滤无法覆盖所有幻觉，也可能影响特殊情况下的真实重复；重要内容建议对照原始音频核验。
+Whisper 在静音或弱信号下偶发幻觉输出。项目已内置 VAD 与中英文片尾幻觉及循环抑制，但无法 100% 覆盖全部边缘场景；重要记录建议在线校对并核验原音。
 
 ## 开发与测试
 
-主要目录：
-
 ```text
-app/                 FastAPI 路由、音频采集、流式引擎和转写服务
-templates/index.html 网页结构
-static/              页面样式（app.css）、前端交互脚本（app.js）和截图
-tests/               后端、API 路由与前端单元测试
+app/
+├── main.py                  # FastAPI 应用入口、/health 与 whisprrt CLI
+├── config.py                # 全局配置与默认参数
+├── models/schemas.py        # Pydantic 请求模型
+├── api/endpoints/           # audio / sessions / summary / transcription / websocket
+└── services/                # asr_backend / audio / settings / storage / streaming / summary / transcription / vad
+templates/index.html         # 前端页面结构
+static/                      # app.css / app.js / favicon.svg / 截图资源
+tests/                       # Python 与前端单元测试（零外部测试框架依赖）
 ```
 
-在项目根目录运行测试：
+运行全量测试（前端测试需本机安装 Node.js）：
 
 ```bash
-uv run python -m unittest discover -s tests -q
+uv run python -m unittest discover -s tests -v
 node --test tests/test_frontend_segments.js
 ```
 
-前端测试需要本机安装 Node.js。以上测试主要覆盖转写窗口、音频设备选择、模型后端、停止收尾、配置持久化、AI 纪要与页面交互逻辑；真实录音效果仍需在目标设备上验证。
+## 贡献与开源协议
 
-## 贡献与版本记录
-
-- 欢迎提交 Issue 与 Pull Request，贡献流程请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
-- 历史版本变更请查看 [CHANGELOG.md](CHANGELOG.md)。
+- 欢迎提交 Issue 与 Pull Request，贡献规范请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。
+- 各版本更新详情请查看 [CHANGELOG.md](CHANGELOG.md)。
 - 本项目基于 [MIT License](LICENSE) 开源。

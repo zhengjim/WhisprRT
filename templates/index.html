@@ -15,6 +15,10 @@
                     t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
                 }
                 document.documentElement.setAttribute('data-theme', t);
+                var l = localStorage.getItem('whisprrt_ui_lang');
+                if (l === 'en') {
+                    document.documentElement.setAttribute('lang', 'en');
+                }
             } catch (e) {}
         })();
     </script>
@@ -27,31 +31,35 @@
                 <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
                 <span class="brand-name">Whispr<span>RT</span></span>
                 <span class="brand-divider" aria-hidden="true"></span>
-                <span class="brand-caption">本地语音工作台</span>
+                <span class="brand-caption" data-i18n="brand.caption">本地语音工作台</span>
             </a>
             <div class="topbar-meta">
-                <button id="themeToggleBtn" class="topbar-button topbar-icon-only" type="button" onclick="toggleTheme()" title="切换深色 / 浅色外观" aria-label="切换深色或浅色外观">
+                <button id="langToggleBtn" class="topbar-button lang-toggle-btn" type="button" onclick="toggleUiLanguage()" data-i18n-title="topbar.langTitle" title="切换界面语言（中文 / English）" aria-label="切换界面语言">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18"/><path d="M12 3a14 14 0 0 0 0 18"/></svg>
+                    <span id="langToggleText">EN</span>
+                </button>
+                <button id="themeToggleBtn" class="topbar-button topbar-icon-only" type="button" onclick="toggleTheme()" data-i18n-title="topbar.themeTitle" title="切换深色 / 浅色外观" aria-label="切换深色或浅色外观">
                     <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M6.34 17.66l-1.41 1.41"/><path d="M19.07 4.93l-1.41 1.41"/></svg>
                     <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
                 </button>
                 <button id="helpModalBtn" class="topbar-button" type="button" onclick="openHelpModal()" aria-label="打开使用指南">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.7"/><circle cx="12" cy="17.2" r=".7" fill="currentColor" stroke="none"/></svg>
-                    <span>使用指南</span>
+                    <span data-i18n="topbar.guide">使用指南</span>
                 </button>
-                <button id="newRecordingBtn" class="topbar-button topbar-button-accent" type="button" onclick="createNewRecording()" title="切换到空白画布开启新录音（已保存的历史记录不受影响）" aria-label="新建录音">
+                <button id="newRecordingBtn" class="topbar-button topbar-button-accent" type="button" onclick="createNewRecording()" data-i18n-title="topbar.newRecordingTitle" title="切换到空白画布开启新录音（已保存的历史记录不受影响）" aria-label="新建录音">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-                    <span>新建录音</span>
+                    <span data-i18n="topbar.newRecording">新建录音</span>
                 </button>
                 <button id="historyToggleBtn" class="topbar-button" type="button" onclick="openHistoryDrawer()" aria-label="打开历史记录">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
-                    <span>历史记录</span>
+                    <span data-i18n="topbar.history">历史记录</span>
                     <span id="historyCountBadge" class="count-badge" hidden>0</span>
                 </button>
                 <span class="privacy-pill">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V6l7-3z"/><path d="M9.5 12.2l1.8 1.8 3.6-4"/></svg>
-                    <span>本地处理</span>
+                    <span data-i18n="topbar.localOnly">本地处理</span>
                 </span>
-                <span class="connection-status"><span id="connectionDot" class="connection-dot"></span><span id="connectionText">正在连接</span></span>
+                <span class="connection-status"><span id="connectionDot" class="connection-dot"></span><span id="connectionText" data-i18n="conn.connecting">正在连接</span></span>
             </div>
         </div>
     </header>
@@ -61,12 +69,12 @@
         <div class="drawer-header">
             <div>
                 <div class="panel-kicker">LOCAL ARCHIVE</div>
-                <h2>历史记录</h2>
+                <h2 data-i18n="history.title">历史记录</h2>
             </div>
             <div class="drawer-header-actions">
-                <button id="drawerNewRecordingBtn" class="mini-action mini-action-accent" type="button" onclick="createNewRecording()" title="新建空白录音">
+                <button id="drawerNewRecordingBtn" class="mini-action mini-action-accent" type="button" onclick="createNewRecording()" data-i18n-title="topbar.newRecordingTitle" title="新建空白录音">
                     <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-                    <span>新建录音</span>
+                    <span data-i18n="topbar.newRecording">新建录音</span>
                 </button>
                 <button class="icon-button" type="button" onclick="closeHistoryDrawer()" aria-label="关闭历史记录">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6l-12 12"/></svg>
@@ -75,10 +83,10 @@
         </div>
         <div class="drawer-search">
             <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-            <input id="historySearchInput" type="search" placeholder="搜索标题、转写内容或 AI 纪要..." oninput="onHistorySearchInput()">
+            <input id="historySearchInput" type="search" data-i18n-placeholder="history.searchPlaceholder" placeholder="搜索标题、转写内容或 AI 纪要..." oninput="onHistorySearchInput()">
         </div>
         <div id="historyList" class="history-list">
-            <div class="history-empty">暂无保存的转写记录</div>
+            <div class="history-empty" data-i18n="history.empty">暂无保存的转写记录</div>
         </div>
     </aside>
 
@@ -87,7 +95,7 @@
         <div class="drawer-header">
             <div>
                 <div class="panel-kicker">AI SUMMARY</div>
-                <h2>AI 会议纪要</h2>
+                <h2 data-i18n="summary.title">AI 会议纪要</h2>
             </div>
             <button class="icon-button" type="button" onclick="closeSummaryDrawer()" aria-label="关闭 AI 纪要">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6l-12 12"/></svg>
@@ -95,72 +103,78 @@
         </div>
         <div class="summary-toolbar">
             <div class="summary-presets" role="group" aria-label="纪要模板">
-                <button type="button" class="summary-preset-btn is-active" data-preset="meeting" onclick="selectSummaryPreset('meeting')">会议纪要</button>
-                <button type="button" class="summary-preset-btn" data-preset="brief" onclick="selectSummaryPreset('brief')">要点速览</button>
-                <button type="button" class="summary-preset-btn" data-preset="polish" onclick="selectSummaryPreset('polish')">口语润色</button>
+                <button type="button" class="summary-preset-btn is-active" data-preset="meeting" onclick="selectSummaryPreset('meeting')"><span data-i18n="summary.presetMeeting">会议纪要</span><span class="preset-dot" data-preset-dot="meeting" hidden></span></button>
+                <button type="button" class="summary-preset-btn" data-preset="brief" onclick="selectSummaryPreset('brief')"><span data-i18n="summary.presetBrief">要点速览</span><span class="preset-dot" data-preset-dot="brief" hidden></span></button>
+                <button type="button" class="summary-preset-btn" data-preset="polish" onclick="selectSummaryPreset('polish')"><span data-i18n="summary.presetPolish">口语润色</span><span class="preset-dot" data-preset-dot="polish" hidden></span></button>
             </div>
             <div class="summary-generate-actions">
-                <button id="stopSummaryBtn" class="button button-outline summary-stop-btn" type="button" onclick="abortMeetingSummary()" hidden>停止</button>
+                <button id="stopSummaryBtn" class="button button-outline summary-stop-btn" type="button" onclick="abortMeetingSummary()" data-i18n="summary.stop" hidden>停止</button>
                 <button id="generateSummaryBtn" class="button button-primary summary-generate-btn" type="button" onclick="generateMeetingSummary()">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/></svg>
-                    <span id="generateSummaryText">生成纪要</span>
+                    <span id="generateSummaryText" data-i18n="summary.generate">生成纪要</span>
                 </button>
             </div>
         </div>
         <div class="summary-body">
             <div id="summaryEmpty" class="summary-empty">
-                <p>支持本地 <strong>Ollama / LM Studio</strong> 或任意 <strong>OpenAI / Anthropic</strong> 兼容 AI 网关，将当前转写一键整理为结构化纪要并自动保存。</p>
+                <p id="summaryEmptyHint" data-i18n="summary.emptyAll">支持本地 Ollama / LM Studio 或任意 OpenAI / Anthropic 兼容 AI 网关。三种模板各自独立保存、互不覆盖。</p>
             </div>
             <div id="summaryOutputWrap" class="summary-output-wrap" hidden>
                 <div class="summary-output-actions">
                     <span id="summaryMetaLabel" class="summary-meta-label">已保存至当前记录</span>
                     <div class="summary-output-btns">
-                        <button type="button" class="mini-action" onclick="copySummaryText()">复制</button>
-                        <button type="button" class="mini-action" onclick="downloadSummaryMarkdown()">导出 .md</button>
+                        <button type="button" class="mini-action" onclick="copySummaryText()" data-i18n="summary.copy">复制</button>
+                        <button type="button" class="mini-action" onclick="downloadSummaryMarkdown()" data-i18n="summary.exportMd">导出 .md</button>
                     </div>
                 </div>
                 <pre id="summaryOutput" class="summary-output"></pre>
             </div>
         </div>
         <details id="llmConfigDetails" class="llm-config-details">
-            <summary>
-                <span>AI 网关 / 接口配置</span>
-                <span id="llmConfigHint" class="cache-summary-hint">OpenAI · qwen2.5:7b</span>
+            <summary title="点击展开或收起 AI 网关配置">
+                <span class="details-summary-title" data-i18n="summary.configTitle">AI 网关 / 接口配置</span>
+                <span class="details-summary-right">
+                    <span id="llmConfigHint" class="cache-summary-hint">OpenAI · qwen2.5:7b</span>
+                    <svg class="icon icon-xs details-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                </span>
             </summary>
             <div class="llm-config-body">
                 <div class="llm-quick-row">
                     <button type="button" class="mini-action" onclick="applyLlmQuickPreset('ollama')">Ollama</button>
                     <button type="button" class="mini-action" onclick="applyLlmQuickPreset('lmstudio')">LM Studio</button>
                     <button type="button" class="mini-action" onclick="applyLlmQuickPreset('anthropic')">Anthropic</button>
-                    <button id="detectLlmModelsBtn" type="button" class="mini-action" onclick="detectLocalLlmModels()">探测模型</button>
+                    <button id="detectLlmModelsBtn" type="button" class="mini-action" onclick="detectLocalLlmModels()" data-i18n="summary.detectModels">探测模型</button>
                 </div>
                 <div id="detectedLlmModels" class="detected-models-row" hidden></div>
                 <div class="field">
-                    <label for="llmApiFormatSelect">接口协议格式</label>
+                    <label for="llmApiFormatSelect" data-i18n="summary.apiFormat">接口协议格式</label>
                     <div class="select-wrap">
                         <select id="llmApiFormatSelect" onchange="onLlmApiFormatChange()">
-                            <option value="openai-chat" selected>OpenAI 兼容 (chat/completions)</option>
-                            <option value="anthropic-messages">Anthropic 兼容 (messages)</option>
+                            <option value="openai-chat" data-i18n="summary.formatOpenAI" selected>OpenAI 兼容 (chat/completions)</option>
+                            <option value="anthropic-messages" data-i18n="summary.formatAnthropic">Anthropic 兼容 (messages)</option>
                         </select>
                     </div>
-                    <div id="llmFormatHint" class="llm-format-hint">请求 POST /chat/completions · Authorization Bearer</div>
+                    <div id="llmFormatHint" class="llm-format-hint" data-i18n="summary.hintOpenAI">请求 POST /chat/completions · Authorization Bearer</div>
                 </div>
                 <div class="field">
-                    <label for="llmBaseUrlInput">接口地址 (Base URL)</label>
+                    <label for="llmBaseUrlInput" data-i18n="summary.baseUrl">接口地址 (Base URL)</label>
                     <input id="llmBaseUrlInput" class="text-input" type="url" placeholder="http://127.0.0.1:11434/v1">
                 </div>
                 <div class="field">
-                    <label for="llmModelInput">模型名称</label>
+                    <label for="llmModelInput" data-i18n="summary.modelName">模型名称</label>
                     <input id="llmModelInput" class="text-input" type="text" placeholder="qwen2.5:7b">
                 </div>
                 <div class="field">
                     <div class="field-header">
-                        <label for="llmApiKeyInput">API Key（本地模型可留空）</label>
-                        <button id="clearApiKeyBtn" class="mini-action mini-action-danger" type="button" onclick="clearLlmApiKey()" hidden>清除已保存 Key</button>
+                        <label for="llmApiKeyInput" data-i18n="summary.apiKey">API Key（本地模型可留空）</label>
+                        <button id="clearApiKeyBtn" class="mini-action mini-action-danger" type="button" onclick="clearLlmApiKey()" data-i18n="summary.clearApiKey" hidden>清除已保存 Key</button>
                     </div>
-                    <input id="llmApiKeyInput" class="text-input" type="password" autocomplete="off" placeholder="留空则无需密钥">
+                    <input id="llmApiKeyInput" class="text-input" type="password" autocomplete="off" data-i18n-placeholder="summary.apiKeyPlaceholderEmpty" placeholder="留空则无需密钥">
                 </div>
-                <button id="saveLlmConfigBtn" class="button button-outline llm-save-btn" type="button" onclick="saveLlmSettings()">保存接口配置</button>
+                <div class="llm-action-row">
+                    <button id="collapseLlmConfigBtn" class="button button-ghost llm-collapse-btn" type="button" onclick="collapseLlmConfig()" data-i18n="summary.collapse">收起</button>
+                    <button id="saveLlmConfigBtn" class="button button-outline llm-save-btn" type="button" onclick="saveLlmSettings()" data-i18n="summary.saveConfig">保存接口配置</button>
+                </div>
             </div>
         </details>
     </aside>
@@ -169,12 +183,12 @@
         <div class="page-heading">
             <div>
                 <div class="eyebrow"><span class="eyebrow-line"></span> YOUR VOICE WORKSPACE</div>
-                <h1>实时语音转写<span class="title-dot">.</span></h1>
-                <p>专注聆听，让每一句话自然成文。</p>
+                <h1><span data-i18n="hero.title">实时语音转写</span><span class="title-dot">.</span></h1>
+                <p data-i18n="hero.subtitle">专注聆听，让每一句话自然成文。</p>
             </div>
             <div class="heading-note">
                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z"/></svg>
-                <span>灵感、会议、音视频<br><strong>随时记录与校对</strong></span>
+                <span><span data-i18n="hero.noteLine1">灵感、会议、音视频</span><br><strong data-i18n="hero.noteLine2">随时记录与校对</strong></span>
             </div>
         </div>
 
@@ -188,8 +202,8 @@
                         <div class="panel-title-wrap">
                             <div class="panel-kicker">LIVE TRANSCRIPT</div>
                             <div class="session-title-row">
-                                <h2 id="transcriptTitle">转写内容</h2>
-                                <button id="renameSessionBtn" class="title-edit-btn" type="button" onclick="promptRenameCurrentSession()" title="重命名当前记录" aria-label="重命名当前记录" hidden>
+                                <h2 id="transcriptTitle" data-i18n="transcript.defaultTitle">转写内容</h2>
+                                <button id="renameSessionBtn" class="title-edit-btn" type="button" onclick="promptRenameCurrentSession()" data-i18n-title="transcript.renameTitle" title="重命名当前记录" aria-label="重命名当前记录" hidden>
                                     <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
                                 </button>
                             </div>
@@ -197,33 +211,33 @@
                     </div>
                     <div class="transcript-tools">
                         <input id="mediaFileInput" type="file" accept="audio/*,video/*,.wav,.mp3,.m4a,.mp4,.ogg,.flac,.webm,.aac,.mov,.mkv" hidden onchange="handleFileInputChange(event)">
-                        <button id="importFileBtn" class="icon-button" type="button" onclick="triggerFileImport()" title="导入音视频文件转写" aria-label="导入音视频文件转写">
+                        <button id="importFileBtn" class="icon-button" type="button" onclick="triggerFileImport()" data-i18n-title="transcript.importFileTitle" title="导入音视频文件转写" aria-label="导入音视频文件转写">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M5 19h14"/></svg>
-                            <span>导入文件</span>
+                            <span data-i18n="transcript.importFile">导入文件</span>
                         </button>
                         <div class="view-switch" role="group" aria-label="转写显示模式">
                             <input type="radio" name="displayMode" id="segmentsMode" value="segments" checked>
-                            <label for="segmentsMode">分段</label>
+                            <label for="segmentsMode" data-i18n="transcript.modeSegments">分段</label>
                             <input type="radio" name="displayMode" id="transcriptMode" value="transcript">
-                            <label for="transcriptMode">连续</label>
+                            <label for="transcriptMode" data-i18n="transcript.modeContinuous">连续</label>
                         </div>
-                        <button id="searchToggleBtn" class="icon-button" type="button" onclick="toggleTranscriptSearch()" title="在当前转写中搜索（Ctrl/⌘ + K）" aria-label="搜索转写文字">
+                        <button id="searchToggleBtn" class="icon-button" type="button" onclick="toggleTranscriptSearch()" data-i18n-title="transcript.searchTitle" title="在当前转写中搜索（Ctrl/⌘ + K）" aria-label="搜索转写文字">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                            <span>查找</span>
+                            <span data-i18n="transcript.search">查找</span>
                         </button>
-                        <button id="summaryBtn" class="icon-button" type="button" onclick="openSummaryDrawer()" title="AI 会议纪要（OpenAI / Anthropic 兼容网关）" aria-label="打开 AI 会议纪要">
+                        <button id="summaryBtn" class="icon-button" type="button" onclick="openSummaryDrawer()" data-i18n-title="transcript.aiSummaryTitle" title="AI 会议纪要（OpenAI / Anthropic 兼容网关）" aria-label="打开 AI 会议纪要">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/><path d="M19 15l.7 2L22 17.7l-2.3.7L19 20.5l-.7-2.1L16 17.7l2.3-.7L19 15z"/></svg>
-                            <span>AI 纪要</span>
+                            <span data-i18n="transcript.aiSummary">AI 纪要</span>
                             <span id="summaryReadyDot" class="summary-dot" hidden></span>
                         </button>
-                        <button id="copyBtn" class="icon-button" type="button" onclick="copyTranscript()" title="复制全文" aria-label="复制全文">
+                        <button id="copyBtn" class="icon-button" type="button" onclick="copyTranscript()" data-i18n-title="transcript.copyTitle" title="复制全文" aria-label="复制全文">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-                            <span>复制</span>
+                            <span data-i18n="transcript.copy">复制</span>
                         </button>
                     </div>
                 </div>
                 <div class="transcript-meta">
-                    <div class="record-state"><span id="status-indicator" class="status-indicator status-inactive"></span><span id="status-text" role="status">正在加载模型...</span></div>
+                    <div class="record-state"><span id="status-indicator" class="status-indicator status-inactive"></span><span id="status-text" role="status" data-i18n="status.loadingModel">正在加载模型...</span></div>
                     <div class="session-meta">
                         <span id="transcriptCount">0 字符</span>
                         <span class="meta-divider"></span>
@@ -233,10 +247,10 @@
                 </div>
                 <div id="transcriptSearchBar" class="transcript-search-bar" hidden>
                     <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-                    <input id="transcriptSearchInput" class="transcript-search-input" type="search" placeholder="输入关键词查找当前转写内容..." oninput="onTranscriptSearchInput()" onkeydown="handleTranscriptSearchKeydown(event)">
+                    <input id="transcriptSearchInput" class="transcript-search-input" type="search" data-i18n-placeholder="transcript.searchPlaceholder" placeholder="输入关键词查找当前转写内容..." oninput="onTranscriptSearchInput()" onkeydown="handleTranscriptSearchKeydown(event)">
                     <span id="transcriptSearchCount" class="search-count">0 / 0</span>
-                    <button type="button" class="mini-action" onclick="navigateTranscriptSearch(-1)" aria-label="上一个匹配" title="上一个（Shift+Enter）">↑</button>
-                    <button type="button" class="mini-action" onclick="navigateTranscriptSearch(1)" aria-label="下一个匹配" title="下一个（Enter）">↓</button>
+                    <button type="button" class="mini-action" onclick="navigateTranscriptSearch(-1)" aria-label="上一个匹配" title="Shift+Enter">↑</button>
+                    <button type="button" class="mini-action" onclick="navigateTranscriptSearch(1)" aria-label="下一个匹配" title="Enter">↓</button>
                     <button type="button" class="mini-action" onclick="closeTranscriptSearch()" aria-label="关闭查找">×</button>
                 </div>
                 <div id="fileProgressBar" class="file-progress" hidden>
@@ -251,13 +265,13 @@
                     <div id="dropOverlay" class="drop-overlay" hidden>
                         <div class="drop-overlay-box">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5"/><path d="M7.5 9.5L12 5l4.5 4.5"/><path d="M5 19h14"/></svg>
-                            <strong>松开鼠标即可本地转写该音视频文件</strong>
-                            <span>支持 MP3 / WAV / M4A / MP4 / FLAC / OGG / WebM</span>
+                            <strong data-i18n="transcript.dropTitle">松开鼠标即可本地转写该音视频文件</strong>
+                            <span data-i18n="transcript.dropHint">支持 MP3 / WAV / M4A / MP4 / FLAC / OGG / WebM</span>
                         </div>
                     </div>
                     <button id="scrollBottomBtn" class="scroll-bottom-btn" type="button" onclick="scrollToBottom(true)" hidden>
                         <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></svg>
-                        <span>回到底部</span>
+                        <span data-i18n="transcript.scrollBottom">回到底部</span>
                     </button>
                     <div id="emptyState" class="empty-state" aria-hidden="true">
                         <div class="empty-art">
@@ -266,67 +280,67 @@
                                 <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg>
                             </span>
                         </div>
-                        <strong id="emptyTitle">想说什么，就从这里开始</strong>
-                        <p id="emptyHint">点击下方按钮开始实时转写<br>或直接拖入音视频文件离线转写</p>
+                        <strong id="emptyTitle" data-i18n="transcript.emptyTitle">想说什么，就从这里开始</strong>
+                        <p id="emptyHint" data-i18n="transcript.emptyHint">点击下方按钮开始实时转写，或直接拖入音视频文件离线转写。</p>
                     </div>
                 </div>
                 <div class="action-bar">
                     <div class="record-actions">
                         <button id="startBtn" class="button button-primary" type="button" onclick="startListening()" disabled>
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M9 21h6"/></svg>
-                            <span id="startBtnText">加载模型中...</span>
+                            <span id="startBtnText" data-i18n="action.loadingModel">加载模型中...</span>
                         </button>
                         <button id="pauseBtn" class="button button-pause" type="button" onclick="togglePause()" hidden disabled>
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/></svg>
-                            <span id="pauseBtnText">暂停</span>
+                            <span id="pauseBtnText" data-i18n="action.pause">暂停</span>
                         </button>
                         <button id="stopBtn" class="button button-stop" type="button" onclick="stopListening()" disabled>
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
-                            <span>停止</span>
+                            <span data-i18n="action.stop">停止</span>
                         </button>
                         <span class="action-divider" aria-hidden="true"></span>
                         <div class="source-quick-toggles" role="group" aria-label="快捷开关音频源">
                             <button id="quickMicBtn" class="quick-source-btn is-on" type="button" onclick="toggleAudioSource('mic')" title="点击随时开启/静音麦克风" aria-pressed="true">
                                 <svg class="icon icon-on" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M9 21h6"/></svg>
                                 <svg class="icon icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18"/><path d="M9 9v2a3 3 0 0 0 5.12 2.12"/><path d="M15 9.34V6a3 3 0 0 0-5.68-1.33"/><path d="M19 11a7 7 0 0 1-.57 2.78"/><path d="M5 11a7 7 0 0 0 11.4 5.45"/><path d="M12 18v3"/><path d="M9 21h6"/></svg>
-                                <span id="quickMicLabel">麦</span>
+                                <span id="quickMicLabel" data-i18n="action.quickMic">麦</span>
                             </button>
                             <button id="quickSystemBtn" class="quick-source-btn is-off" type="button" onclick="toggleAudioSource('system')" title="点击随时开启/静音电脑音频" aria-pressed="false">
                                 <svg class="icon icon-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
                                 <svg class="icon icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6"/><path d="M16 9l6 6"/></svg>
-                                <span id="quickSystemLabel">电脑</span>
+                                <span id="quickSystemLabel" data-i18n="action.quickSystem">电脑</span>
                             </button>
                         </div>
                     </div>
                     <div class="file-actions">
                         <button id="clearBtn" class="button button-ghost" type="button" onclick="clearTranscript()">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-                            <span>清空画布</span>
+                            <span data-i18n="action.clearCanvas">清空画布</span>
                         </button>
                         <div class="export-group">
                             <select id="exportFormat" class="export-select" data-upward="true" aria-label="导出格式">
                                 <option value="txt">TXT</option>
                                 <option value="md">Markdown</option>
-                                <option value="srt">SRT 字幕</option>
+                                <option value="srt" data-i18n="export.srt">SRT 字幕</option>
                                 <option value="json">JSON</option>
                             </select>
                             <button id="saveBtn" class="button button-outline" type="button" onclick="saveText()">
                                 <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19h14"/></svg>
-                                <span>导出</span>
+                                <span data-i18n="action.export">导出</span>
                             </button>
                         </div>
                     </div>
                 </div>
                 <div class="card-footnote">
                     <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
-                    <span>自动保存至本地数据库 · 分段文字支持点击在线校对 · 双音源开启时自动标注「我 / 对方」</span>
+                    <span data-i18n="transcript.footnote">自动保存至本地数据库 · 分段文字支持点击在线校对 · 双音源开启时自动标注「我 / 对方」</span>
                 </div>
             </section>
 
             <aside class="side-column" aria-label="转写设置">
                 <section class="settings-card" aria-labelledby="settingsTitle">
                     <div class="settings-header">
-                        <div><div class="panel-kicker">MAKE IT YOURS</div><h2 id="settingsTitle">转写设置</h2></div>
+                        <div><div class="panel-kicker">MAKE IT YOURS</div><h2 id="settingsTitle" data-i18n="settings.title">转写设置</h2></div>
                         <span class="settings-symbol">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10"/><path d="M18 7h2"/><circle cx="16" cy="7" r="2"/><path d="M4 17h4"/><path d="M12 17h8"/><circle cx="10" cy="17" r="2"/></svg>
                         </span>
@@ -338,18 +352,18 @@
                                     <span class="group-icon">
                                         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12v1"/><path d="M7 8v8"/><path d="M11 5v14"/><path d="M15 9v6"/><path d="M19 11v2"/></svg>
                                     </span>
-                                    <div><h3>音频来源</h3><p>录音中可随时开关</p></div>
+                                    <div><h3 data-i18n="settings.audioSources">音频来源</h3><p data-i18n="settings.audioSourcesDesc">录音中可随时开关</p></div>
                                 </div>
                                 <button id="refreshDevicesBtn" class="mini-action" type="button" onclick="refreshAudioDevices()" title="重新扫描音频设备" aria-label="刷新音频设备">
                                     <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.5-4.5"/><path d="M4 5v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5"/><path d="M20 19v-4h-4"/></svg>
-                                    <span>刷新</span>
+                                    <span data-i18n="settings.refresh">刷新</span>
                                 </button>
                             </div>
                             <div class="field">
                                 <div class="field-header">
-                                    <label for="deviceSelect">麦克风</label>
+                                    <label for="deviceSelect" data-i18n="settings.mic">麦克风</label>
                                     <div class="field-controls">
-                                        <span id="micLevelHint" class="level-hint">待机</span>
+                                        <span id="micLevelHint" class="level-hint" data-i18n="settings.levelIdle">待机</span>
                                         <label class="switch switch-sm" title="录音中可随时开启或静音麦克风">
                                             <input type="checkbox" id="micToggleSwitch" checked onchange="toggleAudioSource('mic', this.checked)">
                                             <span></span>
@@ -358,13 +372,13 @@
                                 </div>
                                 <div class="select-wrap"><select id="deviceSelect" onchange="selectDevice()"><option value="default">加载中...</option></select></div>
                                 <div id="micMeter" class="level-meter" aria-hidden="true"><div id="micMeterFill" class="level-meter-fill"></div></div>
-                                <div id="deviceInfo" class="device-info">正在加载可用设备...</div>
+                                <div id="deviceInfo" class="device-info" data-i18n="settings.loadingDevices">正在加载可用设备...</div>
                             </div>
                             <div class="field">
                                 <div class="field-header">
-                                    <label for="systemDeviceSelect">电脑音频</label>
+                                    <label for="systemDeviceSelect" data-i18n="settings.systemAudio">电脑音频</label>
                                     <div class="field-controls">
-                                        <span id="systemLevelHint" class="level-hint">未开启</span>
+                                        <span id="systemLevelHint" class="level-hint" data-i18n="settings.levelNotSelected">未选设备</span>
                                         <label class="switch switch-sm" title="选择回环设备后，录音中可随时开启或静音电脑音频">
                                             <input type="checkbox" id="systemToggleSwitch" onchange="toggleAudioSource('system', this.checked)">
                                             <span></span>
@@ -373,7 +387,7 @@
                                 </div>
                                 <div class="select-wrap"><select id="systemDeviceSelect" onchange="selectSystemDevice()"><option value="off">加载中...</option></select></div>
                                 <div id="systemMeter" class="level-meter" aria-hidden="true"><div id="systemMeterFill" class="level-meter-fill level-meter-fill-system"></div></div>
-                                <div id="systemDeviceInfo" class="device-info">电脑播放的声音可与麦克风一起转写。</div>
+                                <div id="systemDeviceInfo" class="device-info" data-i18n="settings.systemOnlyMic">只转写麦克风。</div>
                             </div>
                         </div>
                         <div class="settings-group">
@@ -381,63 +395,66 @@
                                 <span class="group-icon group-icon-purple">
                                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/></svg>
                                 </span>
-                                <div><h3>识别偏好</h3><p>按使用场景调整</p></div>
+                                <div><h3 data-i18n="settings.recognition">识别偏好</h3><p data-i18n="settings.recognitionDesc">按使用场景调整</p></div>
                             </div>
                             <div class="field">
-                                <label for="modelSelect">识别模型</label>
+                                <label for="modelSelect" data-i18n="settings.model">识别模型</label>
                                 <div class="select-wrap">
                                     <select id="modelSelect" onchange="changeModel()">
-                                        <option value="tiny">tiny · 速度优先</option>
-                                        <option value="base">base · 轻量快速</option>
-                                        <option value="small">small · 速度与精度平衡</option>
-                                        <option value="large-v3-turbo" selected>large-v3-turbo · 精度优先</option>
+                                        <option value="tiny" data-i18n="settings.modelTiny">tiny · 速度优先</option>
+                                        <option value="base" data-i18n="settings.modelBase">base · 轻量快速</option>
+                                        <option value="small" data-i18n="settings.modelSmall">small · 速度与精度平衡</option>
+                                        <option value="large-v3-turbo" data-i18n="settings.modelTurbo" selected>large-v3-turbo · 精度优先</option>
                                     </select>
                                 </div>
-                                <div id="backendInfo" class="device-info">正在检测推理设备...</div>
+                                <div id="backendInfo" class="device-info" data-i18n="settings.detectingBackend">正在检测推理设备...</div>
                                 <div id="modelStatusBar" class="model-status-bar" hidden>
                                     <span id="modelStatusText"></span>
-                                    <button id="retryModelBtn" class="mini-action" type="button" onclick="retryLoadModel()" hidden>重试加载</button>
+                                    <button id="retryModelBtn" class="mini-action" type="button" onclick="retryLoadModel()" data-i18n="settings.retryLoad" hidden>重试加载</button>
                                 </div>
                             </div>
                             <div class="field">
-                                <label for="languageSelect">识别语言</label>
+                                <label for="languageSelect" data-i18n="settings.language">识别语言</label>
                                 <div class="select-wrap">
                                     <select id="languageSelect" onchange="changeLanguage()">
-                                        <option value="zh" selected>中文</option>
-                                        <option value="en">英文</option>
-                                        <option value="auto">自动检测</option>
+                                        <option value="zh" data-i18n="settings.langZh" selected>中文</option>
+                                        <option value="en" data-i18n="settings.langEn">英文</option>
+                                        <option value="auto" data-i18n="settings.langAuto">自动检测</option>
                                     </select>
                                 </div>
                             </div>
                             <div class="field">
-                                <label for="hotwordsInput">专业词 / 人名（可选）</label>
-                                <input id="hotwordsInput" class="text-input" type="text" maxlength="500" placeholder="例如：WhisprRT、Kubernetes、张三" onblur="saveHotwords()" onkeydown="if(event.key==='Enter'){this.blur();}">
-                                <div class="device-info">逗号分隔，用于提示模型更准确识别专有名词与人名。</div>
+                                <label for="hotwordsInput" data-i18n="settings.hotwords">专业词 / 人名（可选）</label>
+                                <input id="hotwordsInput" class="text-input" type="text" maxlength="500" data-i18n-placeholder="settings.hotwordsPlaceholder" placeholder="例如：WhisprRT、Kubernetes、张三" onblur="saveHotwords()" onkeydown="if(event.key==='Enter'){this.blur();}">
+                                <div class="device-info" data-i18n="settings.hotwordsHint">逗号分隔，用于提示模型更准确识别专有名词与人名。</div>
                             </div>
                             <details id="modelCacheDetails" class="cache-details" ontoggle="onModelCacheToggle()">
-                                <summary>
-                                    <span>本地模型缓存</span>
-                                    <span id="modelCacheTotal" class="cache-summary-hint">查看占用</span>
+                                <summary title="点击展开或收起本地模型缓存">
+                                    <span class="details-summary-title" data-i18n="settings.modelCache">本地模型缓存</span>
+                                    <span class="details-summary-right">
+                                        <span id="modelCacheTotal" class="cache-summary-hint" data-i18n="settings.cacheViewSize">查看占用</span>
+                                        <svg class="icon icon-xs details-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                                    </span>
                                 </summary>
                                 <div id="modelCacheList" class="cache-list">
-                                    <div class="device-info">展开后自动扫描本机模型缓存...</div>
+                                    <div class="device-info" data-i18n="settings.cacheScanHint">展开后自动扫描本机模型缓存...</div>
                                 </div>
                             </details>
                         </div>
                         <div class="setting-toggle">
-                            <div><label for="showTimestamp">显示时间戳</label><p>在每一段前显示时间</p></div>
+                            <div><label for="showTimestamp" data-i18n="settings.showTimestamp">显示时间戳</label><p data-i18n="settings.showTimestampDesc">在每一段前显示时间</p></div>
                             <label class="switch"><input type="checkbox" id="showTimestamp" checked onchange="toggleTimestamp()"><span></span></label>
                         </div>
                     </div>
                     <div class="card-footnote settings-footnote">
                         <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v6c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V6l7-3z"/><rect x="9.5" y="11" width="5" height="4" rx="1"/><path d="M10.5 11V9.5a1.5 1.5 0 0 1 3 0V11"/></svg>
-                        <span>全部数据保存在本机，模型就绪后完全离线</span>
+                        <span data-i18n="settings.privacyFootnote">全部数据保存在本机，模型就绪后完全离线</span>
                     </div>
                 </section>
             </aside>
         </div>
         <footer class="footer">
-            <span>WHISPRRT <span class="footer-dot">✳</span> 让表达自由流动</span>
+            <span>WHISPRRT <span class="footer-dot">✳</span> <span data-i18n="footer.tagline">让表达自由流动</span></span>
             <a href="https://github.com/zhengjim/WhisprRT" target="_blank" rel="noopener noreferrer">
                 <span>GitHub</span>
                 <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17L17 7"/><path d="M9 7h8v8"/></svg>
@@ -455,7 +472,7 @@
                 </span>
                 <div>
                     <div id="appDialogKicker" class="panel-kicker">EDIT RECORD</div>
-                    <h3 id="appDialogTitle">重命名记录</h3>
+                    <h3 id="appDialogTitle" data-i18n="dialog.renameTitle">重命名记录</h3>
                 </div>
             </div>
             <button class="icon-button" type="button" onclick="closeAppDialog(null)" aria-label="关闭弹窗">
@@ -467,8 +484,8 @@
             <input id="appDialogInput" class="modal-input" type="text" maxlength="120" hidden>
         </div>
         <div class="modal-actions">
-            <button id="appDialogCancelBtn" class="button button-outline" type="button" onclick="closeAppDialog(null)">取消</button>
-            <button id="appDialogConfirmBtn" class="button button-primary" type="button" onclick="confirmAppDialog()">确定</button>
+            <button id="appDialogCancelBtn" class="button button-outline" type="button" onclick="closeAppDialog(null)" data-i18n="dialog.cancel">取消</button>
+            <button id="appDialogConfirmBtn" class="button button-primary" type="button" onclick="confirmAppDialog()" data-i18n="dialog.confirm">确定</button>
         </div>
     </div>
 
@@ -482,7 +499,7 @@
                 </span>
                 <div>
                     <div class="panel-kicker">QUICK GUIDE</div>
-                    <h3 id="helpModalTitle">使用指南</h3>
+                    <h3 id="helpModalTitle" data-i18n="help.title">使用指南</h3>
                 </div>
             </div>
             <button class="icon-button" type="button" onclick="closeHelpModal()" aria-label="关闭使用指南">
@@ -493,63 +510,64 @@
             <div class="help-tip-item">
                 <div class="help-tip-badge">01</div>
                 <div>
-                    <strong>随时开麦与闭麦</strong>
-                    <p>在右侧设置栏或底部操作栏，录音中途可随时单独开关「麦克风」和「电脑音频」，不会中断当前会话。</p>
+                    <strong data-i18n="help.tip1Title">随时开麦与闭麦</strong>
+                    <p data-i18n="help.tip1Desc">在右侧设置栏或底部操作栏，录音中途可随时单独开关「麦克风」和「电脑音频」，不会中断当前会话。</p>
                 </div>
             </div>
             <div class="help-tip-item">
                 <div class="help-tip-badge">02</div>
                 <div>
-                    <strong>双音源自动标说话人</strong>
-                    <p>将系统输出路由到 BlackHole / VB-CABLE 等虚拟声卡并选中后，系统会自动按声道能量标注「我」与「对方」。</p>
+                    <strong data-i18n="help.tip2Title">双音源自动标说话人</strong>
+                    <p data-i18n="help.tip2Desc">将系统输出路由到 BlackHole / VB-CABLE 等虚拟声卡并选中后，系统会自动按声道能量标注「我」与「对方」。</p>
                 </div>
             </div>
             <div class="help-tip-item">
                 <div class="help-tip-badge">03</div>
                 <div>
-                    <strong>暂停续写与在线校对</strong>
-                    <p>点击「暂停」会自动落盘当前句并保留上下文；录音结束后点击任意分段文字即可直接修改错别字。</p>
+                    <strong data-i18n="help.tip3Title">暂停续写与在线校对</strong>
+                    <p data-i18n="help.tip3Desc">点击「暂停」会自动落盘当前句并保留上下文；录音结束后点击任意分段文字即可直接修改错别字。</p>
                 </div>
             </div>
             <div class="help-tip-item">
                 <div class="help-tip-badge">04</div>
                 <div>
-                    <strong>拖入文件与多格式导出</strong>
-                    <p>直接把 MP3/WAV/M4A/MP4 文件拖进左侧转写区即可本地离线转写，并支持导出 TXT、Markdown、SRT 字幕与 JSON。</p>
+                    <strong data-i18n="help.tip4Title">拖入文件与多格式导出</strong>
+                    <p data-i18n="help.tip4Desc">直接把 MP3/WAV/M4A/MP4 文件拖进左侧转写区即可本地离线转写，并支持导出 TXT、Markdown、SRT 字幕与 JSON。</p>
                 </div>
             </div>
             <div class="help-tip-item">
                 <div class="help-tip-badge">05</div>
                 <div>
-                    <strong>专业热词与偏好记忆</strong>
-                    <p>在右侧「专业词 / 人名」填写项目术语或人名即可提升识别准确度；模型、语言和热词会自动保存在本机。</p>
+                    <strong data-i18n="help.tip5Title">专业热词与偏好记忆</strong>
+                    <p data-i18n="help.tip5Desc">在右侧「专业词 / 人名」填写项目术语或人名即可提升识别准确度；模型、语言和热词会自动保存在本机。</p>
                 </div>
             </div>
             <div class="help-tip-item">
                 <div class="help-tip-badge">06</div>
                 <div>
-                    <strong>本地 AI 一键生成纪要</strong>
-                    <p>点击顶部「AI 纪要」可对接本地 Ollama、LM Studio 或任意 OpenAI / Anthropic 兼容 AI 网关，支持模型探测与实时流式输出。</p>
+                    <strong data-i18n="help.tip6Title">AI 网关多模板纪要</strong>
+                    <p data-i18n="help.tip6Desc">点击顶部「AI 纪要」可对接本地 Ollama、LM Studio 或 OpenAI / Anthropic 兼容网关；三种模板独立保存、支持流式输出。</p>
                 </div>
             </div>
         </div>
         <div class="shortcuts-strip" aria-label="键盘快捷键">
-            <span class="shortcuts-title">常用快捷键</span>
+            <span class="shortcuts-title" data-i18n="help.shortcutsTitle">常用快捷键</span>
             <div class="shortcuts-list">
-                <span><kbd>Space</kbd> / <kbd>Alt+R</kbd> 开始或暂停</span>
-                <span><kbd>Alt+M</kbd> 麦静音</span>
-                <span><kbd>Alt+S</kbd> 电脑静音</span>
-                <span><kbd>Ctrl/⌘+K</kbd> 正文查找</span>
-                <span><kbd>Alt+A</kbd> AI 纪要</span>
-                <span><kbd>Alt+H</kbd> 历史记录</span>
+                <span><kbd>Space</kbd> / <kbd>Alt+R</kbd> <span data-i18n="help.scRecord">开始或暂停</span></span>
+                <span><kbd>Alt+M</kbd> <span data-i18n="help.scMic">麦静音</span></span>
+                <span><kbd>Alt+S</kbd> <span data-i18n="help.scSystem">电脑静音</span></span>
+                <span><kbd>Ctrl/⌘+K</kbd> <span data-i18n="help.scSearch">正文查找</span></span>
+                <span><kbd>Alt+A</kbd> <span data-i18n="help.scSummary">AI 纪要</span></span>
+                <span><kbd>Alt+H</kbd> <span data-i18n="help.scHistory">历史记录</span></span>
             </div>
         </div>
         <div class="modal-actions">
-            <button class="button button-primary" type="button" onclick="closeHelpModal()">知道了</button>
+            <button class="button button-primary" type="button" onclick="closeHelpModal()" data-i18n="help.gotIt">知道了</button>
         </div>
     </div>
 
     <div class="toast-container" aria-live="polite"></div>
+    <script src="/static/i18n.js"></script>
     <script src="/static/app.js"></script>
 </body>
 </html>
