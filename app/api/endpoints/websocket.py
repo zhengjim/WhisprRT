@@ -25,9 +25,19 @@ async def websocket_endpoint(websocket: WebSocket):
             "data": {
                 'status': 'connected',
                 'model': whisper_service.model_name,
-                'language': transcription_service.current_language
+                'language': transcription_service.current_language,
+                'running': transcription_service.running,
+                'stopping': transcription_service.stop_requested.is_set(),
             }
-        })  
+        })
+        if transcription_service.running or transcription_service.transcript:
+            await websocket.send_json({
+                "event": "transcript_snapshot",
+                "data": {
+                    "transcript": list(transcription_service.transcript),
+                    "partial": transcription_service.partial_text,
+                },
+            })
         # 保持连接
         while True:
             data = await websocket.receive_text()

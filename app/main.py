@@ -1,6 +1,7 @@
 """
 应用入口模块
 """
+import asyncio
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
@@ -9,6 +10,7 @@ from fastapi.templating import Jinja2Templates
 from app.api.router import api_router
 from app.core.logging import logger
 from app.config import HOST, PORT
+from app.services.transcription import transcription_service
 
 # 创建FastAPI应用
 app = FastAPI(title="实时语音转写")
@@ -21,6 +23,11 @@ templates = Jinja2Templates(directory="templates")
 
 # 注册API路由
 app.include_router(api_router)
+
+@app.on_event("startup")
+async def bind_transcription_loop():
+    """录音线程要靠这个循环把文字推回网页"""
+    transcription_service.set_event_loop(asyncio.get_running_loop())
 
 # 主页路由
 @app.get('/', response_class=HTMLResponse)

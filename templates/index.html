@@ -94,6 +94,11 @@
             margin-right: 0.5rem;
         }
 
+        .transcript-partial {
+            color: var(--secondary-color);
+            opacity: 0.8;
+        }
+
         .controls {
             display: flex;
             flex-wrap: wrap;
@@ -314,11 +319,19 @@
                     <div class="card-body">
                         <!-- 添加音频设备选择 -->
                         <div class="form-group device-select">
-                            <label for="deviceSelect" class="form-label">音频输入设备</label>
+                            <label for="deviceSelect" class="form-label">麦克风</label>
                             <select id="deviceSelect" class="form-select" onchange="selectDevice()">
                                 <option value="default">加载中...</option>
                             </select>
                             <div id="deviceInfo" class="device-info">正在加载可用设备...</div>
+                        </div>
+
+                        <div class="form-group device-select">
+                            <label for="systemDeviceSelect" class="form-label">电脑音频</label>
+                            <select id="systemDeviceSelect" class="form-select" onchange="selectSystemDevice()">
+                                <option value="off">加载中...</option>
+                            </select>
+                            <div id="systemDeviceInfo" class="device-info">麦克风和电脑播放的声音会混在一起转写。</div>
                         </div>
                         
                         <div class="form-group">
@@ -327,7 +340,7 @@
                                 <option value="tiny">tiny - 最小模型，速度最快</option>
                                 <option value="base">base - 基础模型，速度快</option>
                                 <option value="small">small - 小型模型，平衡</option>
-                                <option value="large-v3-turbo" selected>large-v3-turbo - 大型模型，最高精度</option>
+                                <option value="large-v3-turbo" selected>large-v3-turbo - Apple GPU，精度高</option>
                             </select>
                         </div>
                         
@@ -362,7 +375,7 @@
                     <div class="card-header">使用说明</div>
                     <div class="card-body">
                         <ol>
-                            <li>选择合适的音频输入设备</li>
+                            <li>选择麦克风，电脑音频默认走 BlackHole</li>
                             <li>选择合适的模型和语言</li>
                             <li>点击"开始转写"按钮开始录音</li>
                             <li>说话时会自动转写您的语音</li>
@@ -396,6 +409,8 @@
         const showTimestampCheckbox = document.getElementById('showTimestamp');
         const deviceSelect = document.getElementById('deviceSelect');
         const deviceInfo = document.getElementById('deviceInfo');
+        const systemDeviceSelect = document.getElementById('systemDeviceSelect');
+        const systemDeviceInfo = document.getElementById('systemDeviceInfo');
         
         let isRunning = false;
         let showTimestamp = true;
@@ -405,6 +420,7 @@
         let audioDevices = [];
         let defaultDeviceId = null;
         let transcriptList = [];
+        let partialText = '';
         let currentMode = "segments"; // 默认分段显示
         
         // 持久化存储的key
@@ -474,6 +490,16 @@
                     case 'transcription':
                         handleTranscription(data.data);
                         break;
+                    case 'transcription_partial':
+                        partialText = data.data.text || '';
+                        renderTranscription();
+                        break;
+                    case 'transcript_snapshot':
+                        transcriptList = data.data.transcript || [];
+                        partialText = data.data.partial || '';
+                        saveTranscriptToStorage();
+                        renderTranscription();
+                        break;
                     case 'status':
                         handleStatus(data.data);
                         break;
@@ -482,6 +508,18 @@
                         break;
                     case 'error':
                         showToast(data.data.message, 'error');
+                        break;
+                    case 'audio_level':
+                        if (transcriptList.length === 0 && data.data.silent) {
+                            transcriptionDiv.textContent = '这几秒几乎没有声音。请对着麦克风说话；电脑里的声音需要把系统输出送到 BlackHole。';
+                        }
+                        break;
+                    case 'notice':
+                        if (transcriptList.length === 0) {
+                            transcriptionDiv.textContent = data.data.message;
+                        } else {
+                            showToast(data.data.message, 'info');
+                        }
                         break;
                     case 'clear':
                         transcriptionDiv.innerHTML = '';
@@ -530,29 +568,38 @@
                     
                     // 清空设备选择下拉菜单
                     deviceSelect.innerHTML = '';
+                    systemDeviceSelect.innerHTML = '';
+
+                    const offOption = document.createElement('option');
+                    offOption.value = 'off';
+                    offOption.textContent = '关闭';
+                    systemDeviceSelect.appendChild(offOption);
                     
-                    // 添加默认选项
-                    const defaultOption = document.createElement('option');
-                    defaultOption.value = 'default';
-                    defaultOption.textContent = '系统默认设备';
-                    deviceSelect.appendChild(defaultOption);
-                    
-                    // 添加所有可用设备
                     audioDevices.forEach(device => {
                         const option = document.createElement('option');
                         option.value = device.id;
                         option.textContent = device.name;
-                        
-                        // 如果是默认设备，添加标记
-                        if (device.id === defaultDeviceId || device.default) {
-                            option.textContent += ' (默认)';
+                        if (device.virtual) {
+                            systemDeviceSelect.appendChild(option);
+                        } else {
+                            if (device.id === defaultDeviceId || device.default) {
+                                option.textContent += ' (默认)';
+                            }
+                            deviceSelect.appendChild(option);
                         }
-                        
-                        deviceSelect.appendChild(option);
                     });
+
+                    if (data.microphone !== null && data.microphone !== undefined) {
+                        deviceSelect.value = String(data.microphone);
+                    }
+                    if (data.system === null || data.system === undefined) {
+                        systemDeviceSelect.value = 'off';
+                    } else {
+                        systemDeviceSelect.value = String(data.system);
+                    }
                     
-                    // 更新设备信息
                     updateDeviceInfo();
+                    updateSystemDeviceInfo(data.output_name || '');
                 })
                 .catch(error => {
                     console.error('获取音频设备失败:', error);
@@ -581,6 +628,15 @@
             } else {
                 deviceInfo.textContent = '未知设备';
             }
+        }
+
+        function updateSystemDeviceInfo(outputName) {
+            if (systemDeviceSelect.value === 'off') {
+                systemDeviceInfo.textContent = '只转写麦克风。';
+                return;
+            }
+            const output = outputName ? `当前系统输出是「${outputName}」。` : '';
+            systemDeviceInfo.textContent = output + '电脑里播放的声音要同时送到这个回环设备，才会和麦克风一起转写。';
         }
         
         /**
@@ -620,6 +676,36 @@
                     loadAudioDevices();
                 });
         }
+
+        function selectSystemDevice() {
+            const deviceId = systemDeviceSelect.value;
+            if (isRunning) {
+                showToast('请先停止转写再切换电脑音频', 'info');
+                loadAudioDevices();
+                return;
+            }
+            fetch('/select_system_device', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ device_id: deviceId })
+            })
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        showToast(data.message, 'success');
+                        loadAudioDevices();
+                    } else {
+                        showToast(data.message, 'error');
+                        loadAudioDevices();
+                    }
+                })
+                .catch(error => {
+                    showToast('请求错误: ' + error, 'error');
+                    loadAudioDevices();
+                });
+        }
         
         // 页面加载时连接 WebSocket
         window.addEventListener('load', function() {
@@ -634,11 +720,17 @@
          * @param {Object} data - 转写数据
          */
         function handleTranscription(data) {
-            // 只维护分段列表
-            transcriptList.push({
+            const item = {
                 text: data.text,
-                timestamp: data.timestamp
-            });
+                timestamp: data.timestamp,
+                utterance: data.utterance
+            };
+            if (data.replace && transcriptList.length &&
+                transcriptList[transcriptList.length - 1].utterance === data.utterance) {
+                transcriptList[transcriptList.length - 1] = item;
+            } else {
+                transcriptList.push(item);
+            }
             // 保存到本地存储
             saveTranscriptToStorage();
             renderTranscription();
@@ -661,6 +753,15 @@
                 if (data.language) {
                     languageSelect.value = data.language;
                 }
+                if (data.running) {
+                    updateStatus(true);
+                    if (data.stopping) showStopping();
+                }
+            } else if (data.status === 'stopping') {
+                showStopping();
+            } else if (data.status === 'failed') {
+                updateStatus(false);
+                statusText.textContent = '转写中断';
             }
         }
         
@@ -724,6 +825,9 @@
             stopBtn.disabled = !running;
             modelSelect.disabled = running;
             deviceSelect.disabled = running;
+            systemDeviceSelect.disabled = running;
+            document.getElementById('clearBtn').disabled = running;
+            document.getElementById('saveBtn').disabled = running;
             
             // 重置录音计时器
             if (running) {
@@ -737,12 +841,22 @@
             }
         }
 
+        function showStopping() {
+            statusText.textContent = '正在完成最后一段...';
+            startBtn.disabled = true;
+            stopBtn.disabled = true;
+        }
+
         // 开始监听
         function startListening() {
             fetch('/start')
                 .then(response => response.json())
                 .then(data => {
                     if (data.status === 'started') {
+                        transcriptList = [];
+                        partialText = '';
+                        saveTranscriptToStorage();
+                        renderTranscription();
                         updateStatus(true);
                         showToast('语音转写已开始！', 'success');
                     } else if (data.status === 'already_started') {
@@ -758,13 +872,14 @@
 
         // 停止监听
         function stopListening() {
+            showStopping();
             fetch('/stop')
                 .then(response => response.json())
                 .then(data => {
-                    updateStatus(false);
-                    showToast('语音转写已停止', 'info');
+                    if (data.status === 'already_stopped') updateStatus(false);
                 })
                 .catch(error => {
+                    updateStatus(true);
                     showToast('请求错误: ' + error, 'error');
                 });
         }
@@ -774,7 +889,12 @@
             fetch('/clear')
                 .then(response => response.json())
                 .then(data => {
+                    if (data.status !== 'cleared') {
+                        showToast(data.message || '清空失败', 'error');
+                        return;
+                    }
                     transcriptList = [];
+                    partialText = '';
                     // 清除本地存储
                     clearTranscriptFromStorage();
                     renderTranscription();
@@ -998,6 +1118,15 @@
                     entry.style.paddingBottom = '0.5rem';
                     transcriptionDiv.appendChild(entry);
                 });
+            }
+            if (partialText) {
+                const entry = document.createElement('div');
+                entry.className = 'transcript-entry transcript-partial';
+                const text = document.createElement('span');
+                text.className = 'transcript-text';
+                text.textContent = partialText;
+                entry.appendChild(text);
+                transcriptionDiv.appendChild(entry);
             }
             transcriptionDiv.scrollTop = transcriptionDiv.scrollHeight;
         }

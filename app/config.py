@@ -12,7 +12,14 @@ AVAILABLE_MODELS = {
     "tiny": "最小模型，速度最快，精度最低",
     "base": "基础模型，速度快，精度一般",
     "small": "小型模型，速度和精度平衡",
-    "large-v3-turbo": "大型模型，精度高，接近tiny的速度"
+    "large-v3-turbo": "大型模型，精度高，在 Apple GPU 上推理",
+}
+# 页面上的短名对应 MLX 权重。large-v3-turbo 与 OpenAI 原版同结构，用 Metal 计算。
+MLX_REPOS = {
+    "tiny": "mlx-community/whisper-tiny-mlx",
+    "base": "mlx-community/whisper-base-mlx",
+    "small": "mlx-community/whisper-small-mlx",
+    "large-v3-turbo": "mlx-community/whisper-large-v3-turbo",
 }
 DEFAULT_MODEL = "large-v3-turbo"
 DEFAULT_LANGUAGE = "zh"

@@ -4,6 +4,8 @@
 import time
 import queue
 import threading
+from collections import deque
+from contextlib import ExitStack
 import asyncio
 import numpy as np
 import re
@@ -14,6 +16,7 @@ from app.config import (
 )
 from app.services.whisper import whisper_service
 from app.services.audio import audio_service
+from app.services.streaming import StreamingTranscriber
 
 class TranscriptionService:
     """语音转写服务类"""
@@ -38,6 +41,77 @@ class TranscriptionService:
         self.silence_threshold = config["silence_threshold"]
         self.zcr_threshold = config["zcr_threshold"]
         self.hallucination_patterns = HALLUCINATION_PATTERNS
+        self.loop = None
+        self.mix_lock = threading.Condition()
+        self.system_blocks = deque()
+        self.system_enabled = False
+        self.stop_requested = threading.Event()
+        self.worker = None
+        self.state_lock = threading.Lock()
+        self.partial_text = ""
+        self.session_id = 0
+        self.backlog_warned = False
+        # 低于这个峰值的片段只是房间底噪，放大后会让模型产生固定幻觉
+        self.speech_peak_floor = 0.02
+
+    def to_mono(self, indata):
+        """多声道取平均，得到一条波形"""
+        audio = np.asarray(indata, dtype=np.float32)
+        if audio.ndim == 1:
+            return np.ascontiguousarray(audio)
+        return np.mean(audio, axis=1).astype(np.float32)
+
+    def microphone_callback(self, indata, frames, time_info, status):
+        """Record capture timestamps so the worker can align the two inputs."""
+        if status:
+            logger.warning(f"麦克风状态异常: {status}")
+        self.q.put((float(time_info.inputBufferAdcTime), self.to_mono(indata), time.monotonic()))
+
+    def system_callback(self, indata, frames, time_info, status):
+        """Buffer system audio by capture time, independently of inference."""
+        if status:
+            logger.warning(f"电脑音频状态异常: {status}")
+        block = self.to_mono(indata)
+        with self.mix_lock:
+            self.system_blocks.append((float(time_info.inputBufferAdcTime), block))
+            self.mix_lock.notify_all()
+
+    def mix_audio(self, start, mic, arrived):
+        if not self.system_enabled:
+            return mic
+        end = start + len(mic) / SAMPLE_RATE
+        mixed = mic.copy()
+        with self.mix_lock:
+            # Give the other input callback a bounded chance to arrive. ADC
+            # timestamps, not callback order, decide which samples overlap.
+            deadline = arrived + 0.2
+            while not self.stop_requested.is_set():
+                if self.system_blocks:
+                    last_start, last = self.system_blocks[-1]
+                    if last_start + len(last) / SAMPLE_RATE >= end:
+                        break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                self.mix_lock.wait(remaining)
+            while self.system_blocks:
+                block_start, block = self.system_blocks[0]
+                block_end = block_start + len(block) / SAMPLE_RATE
+                if block_end <= start:
+                    self.system_blocks.popleft()
+                    continue
+                if block_start >= end:
+                    break
+                mic_at = max(0, round((block_start - start) * SAMPLE_RATE))
+                sys_at = max(0, round((start - block_start) * SAMPLE_RATE))
+                count = min(len(mic) - mic_at, len(block) - sys_at)
+                if count > 0:
+                    mixed[mic_at:mic_at + count] += block[sys_at:sys_at + count]
+                if block_end <= end:
+                    self.system_blocks.popleft()
+                else:
+                    break
+        return np.clip(mixed, -1.0, 1.0)
     
     def audio_callback(self, indata, frames, time_info, status):
         """
@@ -61,42 +135,44 @@ class TranscriptionService:
             event_type: 事件类型
             data: 要发送的数据
         """
-        for websocket in self.connected_websockets:
+        for websocket in list(self.connected_websockets):
             try:
                 await websocket.send_json({"event": event_type, "data": data})
             except Exception as e:
                 logger.error(f"WebSocket发送消息失败: {str(e)}")
+
+    def set_event_loop(self, loop):
+        """记录服务器事件循环，供录音线程跨线程推送"""
+        self.loop = loop
+
+    def emit(self, event_type, data):
+        """从录音线程把消息提交回服务器事件循环"""
+        loop = self.loop
+        if loop is None or not loop.is_running():
+            logger.error(f"事件循环不可用，无法推送 {event_type}")
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(
+                self.broadcast_to_websockets(event_type, data),
+                loop,
+            )
+        except Exception as e:
+            logger.error(f"提交推送失败: {str(e)}")
     
-    def preprocess_audio(self, audio_data):
+    def prepare_audio(self, audio_data):
         """
-        音频预处理：去噪和归一化
-        
+        整理成模型可接受的 float32 波形。
+
+        不做峰值归一化。房间底噪一旦被拉到满幅，Whisper 会稳定输出同一句幻觉。
+
         Args:
             audio_data: 原始音频数据
-            
+
         Returns:
-            numpy.ndarray: 预处理后的音频数据 (float32)
+            numpy.ndarray: float32 波形，范围 [-1, 1]
         """
-        # 确保输入是 float32 类型
-        audio_data = audio_data.astype(np.float32)
-        
-        # 归一化音频
-        max_val = np.max(np.abs(audio_data))
-        if max_val > 0:
-            audio_data = audio_data / max_val
-        
-        # 简单的高通滤波器去除低频噪音
-        # 使用差分近似高通滤波
-        if len(audio_data) > 1:
-            filtered = np.diff(audio_data)
-            # 补齐长度
-            filtered = np.append(filtered, 0)
-            result = filtered * 0.5 + audio_data * 0.5
-        else:
-            result = audio_data
-        
-        # 确保返回 float32 类型
-        return result.astype(np.float32)
+        audio = np.nan_to_num(audio_data.astype(np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+        return np.clip(audio, -1.0, 1.0)
 
     def is_silence(self, audio_data):
         """
@@ -207,113 +283,117 @@ class TranscriptionService:
             
         return True
 
+    def _publish_stream(self, kind, data):
+        if kind == "final":
+            seconds = int(max(0, data["start"]))
+            stamp = f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+            utterance = data["utterance"]
+            if self.transcript and self.transcript[-1].get("utterance") == utterance:
+                item = self.transcript[-1]
+                joiner = " " if (item["text"][-1:].isascii() and item["text"][-1:].isalnum()
+                                   and data["text"][:1].isascii() and data["text"][:1].isalnum()) else ""
+                item["text"] += joiner + data["text"]
+                self.emit("transcription", {**item, "replace": True})
+            else:
+                item = {"text": data["text"], "timestamp": stamp, "utterance": utterance}
+                self.transcript.append(item)
+                self.emit("transcription", dict(item))
+        elif kind == "partial":
+            self.partial_text = data["text"]
+            self.emit("transcription_partial", data)
+        elif kind == "notice":
+            self.emit("notice", data)
+        elif kind == "metrics":
+            logger.info("流式推理耗时 %.2fs，音频窗口 %.2fs，待处理块 %d",
+                        data["seconds"], data["buffer_seconds"], self.q.qsize())
+            backlog = self.q.qsize() * BLOCK_SIZE / SAMPLE_RATE
+            if backlog > 3 and not self.backlog_warned:
+                self.backlog_warned = True
+                self.emit("notice", {"message": "转写正在追赶音频，请稍候。"})
+            elif backlog < 1:
+                self.backlog_warned = False
+
     def listen_loop(self):
-        """语音转写主循环，从队列获取音频数据并进行转写"""
+        """Capture continuously, then drain all captured audio before stopping."""
         logger.info("开始语音转写线程")
-        with audio_service.create_input_stream(
-            samplerate=SAMPLE_RATE, 
-            channels=1, 
-            dtype='float32',
-            callback=self.audio_callback, 
-            blocksize=BLOCK_SIZE
-        ):
-            while self.running:
+        engine = StreamingTranscriber(
+            lambda audio: whisper_service.transcribe(self.prepare_audio(audio), self.current_language),
+            self._publish_stream,
+            sample_rate=SAMPLE_RATE,
+        )
+        failed = False
+        try:
+            with ExitStack() as stack:
+                stack.enter_context(audio_service.create_input_stream(
+                    samplerate=SAMPLE_RATE, channels=1, dtype="float32",
+                    callback=self.microphone_callback, blocksize=BLOCK_SIZE,
+                    device=audio_service.current_device,
+                ))
+                system_device = audio_service.system_device
+                if system_device is not None:
+                    try:
+                        channels = audio_service.capture_channels(system_device, preferred=2)
+                        stack.enter_context(audio_service.create_input_stream(
+                            samplerate=SAMPLE_RATE, channels=channels, dtype="float32",
+                            callback=self.system_callback, blocksize=BLOCK_SIZE,
+                            device=system_device,
+                        ))
+                        self.system_enabled = True
+                    except Exception as exc:
+                        logger.error("电脑音频打开失败，仅转写麦克风: %s", exc)
+                        self.emit("error", {"message": f"电脑音频打开失败，仅转写麦克风: {exc}"})
+                while not self.stop_requested.is_set():
+                    try:
+                        start, mic, arrived = self.q.get(timeout=0.1)
+                    except queue.Empty:
+                        continue
+                    engine.feed(self.mix_audio(start, mic, arrived), defer=not self.q.empty())
+            # Streams are closed, so no new capture can race the drain.
+            while True:
                 try:
-                    data = self.q.get(timeout=1)
-                    self.buffer = np.append(self.buffer, data, axis=0)
-
-                    if time.time() - self.last_time > BUFFER_SECONDS:
-                        if len(self.buffer) >= SAMPLE_RATE:
-                            samples = self.buffer[:, 0]
-                            
-                            # 音频预处理 - 确保数据类型正确
-                            samples = self.preprocess_audio(samples)
-                            # 再次确保是 float32 类型
-                            samples = samples.astype(np.float32)
-                            
-                            # 检查是否为静音
-                            if not self.is_silence(samples):
-                                try:
-                                    segments, _ = whisper_service.transcribe(samples, self.current_language)
-                                    segments_list = list(segments)
-                                    
-                                    for seg in segments_list:
-                                        confidence = np.exp(seg.avg_logprob)
-                                        text = seg.text.strip()
-                                        
-                                        # 验证转写质量
-                                        if self.validate_transcription_quality(text, confidence):
-                                            elapsed = int(time.time() - self.start_time)
-                                            hours = elapsed // 3600
-                                            minutes = (elapsed % 3600) // 60
-                                            seconds = elapsed % 60
-                                            timestamp = f"{hours:02d}:{minutes:02d}:{seconds:02d}"
-                                            
-                                            # 只推送高质量的分段内容
-                                            asyncio.run(self.broadcast_to_websockets('transcription', {
-                                                'text': text,
-                                                'timestamp': timestamp,
-                                                'show_timestamp': True,
-                                                'confidence': confidence,
-                                                'mode': 'segments'
-                                            }))
-                                            self.transcript.append({
-                                                "text": text,
-                                                "timestamp": timestamp,
-                                                "confidence": confidence
-                                            })
-                                            logger.info(f"转写成功: '{text}' (confidence: {confidence:.3f})")
-                                        else:
-                                            logger.debug(f"过滤低质量转写: '{text}' (confidence: {confidence:.3f})")
-                                            
-                                except Exception as e:
-                                    logger.error(f"转写过程出错: {str(e)}")
-                                    asyncio.run(self.broadcast_to_websockets('error', {'message': f'转写错误: {str(e)}'}))
-                            else:
-                                logger.debug("检测到静音，跳过转写")
-
-                        self.buffer = np.empty((0, 1), dtype='float32')
-                        self.last_time = time.time()
+                    start, mic, arrived = self.q.get_nowait()
                 except queue.Empty:
-                    continue
-                except Exception as e:
-                    logger.error(f"转写线程异常: {str(e)}")
-                    asyncio.run(self.broadcast_to_websockets('error', {'message': f'系统错误: {str(e)}'}))
-                    
-        logger.info("语音转写线程已停止")
-    
+                    break
+                engine.feed(self.mix_audio(start, mic, arrived), defer=True)
+            engine.finish()
+        except Exception as exc:
+            failed = True
+            logger.exception("流式转写失败")
+            self.emit("error", {"message": f"转写中断，未确认的音频可能未保存: {exc}"})
+        finally:
+            with self.state_lock:
+                self.running = False
+                self.system_enabled = False
+            self.emit("status", {"status": "failed" if failed else "stopped"})
+            logger.info("语音转写线程已停止")
+
     def start(self):
-        """
-        开始语音转写
-        
-        Returns:
-            dict: 操作状态
-        """
-        if not self.running:
+        with self.state_lock:
+            if self.running:
+                return {"status": "already_started"}
+            self.q = queue.Queue()
+            with self.mix_lock:
+                self.system_blocks.clear()
+            self.stop_requested.clear()
             self.running = True
-            self.transcript = []  # 清空之前的转写记录
-            self.start_time = time.time()  # 新增：记录开始时间
-            # 启动后台线程
-            thread = threading.Thread(target=self.listen_loop)
-            thread.daemon = True
-            thread.start()
-            logger.info("开始语音转写")
-            return {"status": "started"}
-        return {"status": "already_started"}
-    
+            self.transcript = []
+            self.partial_text = ""
+            self.backlog_warned = False
+            self.session_id += 1
+            self.start_time = time.time()
+            self.worker = threading.Thread(target=self.listen_loop, daemon=True)
+            self.worker.start()
+        return {"status": "started"}
+
     def stop(self):
-        """
-        停止语音转写
-        
-        Returns:
-            dict: 操作状态
-        """
-        if self.running:
-            self.running = False
-            logger.info("停止语音转写")
-            return {"status": "stopped"}
-        return {"status": "already_stopped"}
-    
+        with self.state_lock:
+            if not self.running:
+                return {"status": "already_stopped"}
+            self.stop_requested.set()
+        with self.mix_lock:
+            self.mix_lock.notify_all()
+        return {"status": "stopping"}
+
     def clear(self):
         """
         清空转写记录
@@ -321,7 +401,10 @@ class TranscriptionService:
         Returns:
             dict: 操作状态
         """
+        if self.running:
+            return {"status": "error", "message": "请先停止转写，等待收尾完成后再清空"}
         self.transcript = []
+        self.partial_text = ""
         self.continuous_text = ""  # 清空连续文本
         logger.info("清空转写记录")
         return {"status": "cleared"}

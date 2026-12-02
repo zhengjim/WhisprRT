@@ -1,0 +1,95 @@
+import importlib.util
+import logging
+import sys
+import threading
+import types
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_service():
+    packages = {name: types.ModuleType(name) for name in
+                ("app", "app.services", "app.core", "app.core.logging", "app.config",
+                 "app.services.whisper", "app.services.audio")}
+    for name in ("app", "app.services", "app.core"):
+        packages[name].__path__ = []
+    packages["app.core.logging"].logger = logging.getLogger("test")
+    config = packages["app.config"]
+    config.SAMPLE_RATE, config.BLOCK_SIZE, config.BUFFER_SECONDS = 16000, 2000, 3
+    config.DEFAULT_LANGUAGE = "zh"
+    config.ANTI_HALLUCINATION_CONFIG = dict(energy_threshold=0.015, confidence_threshold=0.5,
+                                            silence_threshold=0.01, zcr_threshold=0.15)
+    config.HALLUCINATION_PATTERNS = []
+    audio = types.SimpleNamespace(current_device=None, system_device=None)
+    model = types.SimpleNamespace()
+    packages["app.services.audio"].audio_service = audio
+    packages["app.services.whisper"].whisper_service = model
+    with patch.dict(sys.modules, packages):
+        for name, path in (("app.services.streaming", "app/services/streaming.py"),
+                           ("transcription_under_test", "app/services/transcription.py")):
+            spec = importlib.util.spec_from_file_location(name, ROOT / path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            spec.loader.exec_module(module)
+    return module.TranscriptionService(), audio, model
+
+
+class LifecycleTests(unittest.TestCase):
+    def test_stop_drains_short_tail_and_emits_stopped_after_final(self):
+        service, audio, model = load_service()
+        events = []
+        service.emit = lambda event, data: events.append((event, data))
+        started = threading.Event()
+        @contextmanager
+        def stream(**kwargs):
+            kwargs["callback"](np.full((3200, 1), 0.1, dtype=np.float32), 3200,
+                               types.SimpleNamespace(inputBufferAdcTime=10.0), None)
+            started.set()
+            yield
+        audio.create_input_stream = stream
+        word = {"word": "好的", "start": 0.0, "end": 0.2}
+        model.transcribe = lambda samples, language: ([types.SimpleNamespace(
+            words=[word], text="好的", start=0.0, end=0.2)], None)
+        self.assertEqual(service.start()["status"], "started")
+        self.assertTrue(started.wait(2))
+        self.assertEqual(service.stop()["status"], "stopping")
+        service.worker.join(2)
+        self.assertFalse(service.worker.is_alive())
+        self.assertEqual([i["text"] for i in service.transcript], ["好的"])
+        final_index = next(i for i, e in enumerate(events) if e[0] == "transcription")
+        stop_index = next(i for i, e in enumerate(events) if e[0] == "status")
+        self.assertLess(final_index, stop_index)
+        self.assertEqual(events[stop_index][1]["status"], "stopped")
+
+    def test_two_inputs_are_mixed_by_capture_timestamp(self):
+        service, _, _ = load_service()
+        service.system_enabled = True
+        service.stop_requested.set()
+        service.system_blocks.append((10.05, np.full(1600, 0.25, dtype=np.float32)))
+        mic = np.full(1600, 0.25, dtype=np.float32)
+        result = service.mix_audio(10.0, mic, 0)
+        np.testing.assert_allclose(result[:800], 0.25)
+        np.testing.assert_allclose(result[800:], 0.5)
+        result2 = service.mix_audio(10.1, mic, 0)
+        np.testing.assert_allclose(result2[:800], 0.5)
+        np.testing.assert_allclose(result2[800:], 0.25)
+
+    def test_stable_updates_extend_the_same_utterance(self):
+        service, _, _ = load_service()
+        events = []
+        service.emit = lambda event, data: events.append((event, data))
+        service._publish_stream("final", {"text": "我们", "start": 0, "end": 1, "utterance": 0})
+        service._publish_stream("final", {"text": "开会", "start": 1, "end": 2, "utterance": 0})
+        self.assertEqual(len(service.transcript), 1)
+        self.assertEqual(service.transcript[0]["text"], "我们开会")
+        self.assertTrue(events[-1][1]["replace"])
+
+
+if __name__ == "__main__":
+    unittest.main()

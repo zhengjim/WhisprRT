@@ -33,3 +33,19 @@ def select_audio_device(request: DeviceRequest):
         return {"status": "error", "message": "请先停止转写再切换音频设备"}
     
     return audio_service.select_device(request.device_id)
+
+@router.post('/select_system_device')
+def select_system_device(request: DeviceRequest):
+    """
+    选择电脑音频回环设备
+
+    Args:
+        request: 包含设备ID的请求对象，device_id 为 off 时关闭
+
+    Returns:
+        操作状态和消息
+    """
+    if transcription_service.running:
+        return {"status": "error", "message": "请先停止转写再切换电脑音频"}
+
+    return audio_service.select_system_device(request.device_id)
