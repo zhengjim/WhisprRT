@@ -3,404 +3,115 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>WhisprRT - 本地实时语音转文字工具</title>
-    <link href="/static/bootstrap.min.css" rel="stylesheet">
+    <meta name="theme-color" content="#f7f7f9">
+    <title>WhisprRT · 本地实时转写</title>
     <link rel="stylesheet" href="/static/bootstrap-icons.css">
-    <style>
-        :root {
-            --primary-color: #0d6efd;
-            --secondary-color: #6c757d;
-            --success-color: #198754;
-            --bg-color: #f8f9fa;
-            --text-color: #212529;
-            --border-color: #dee2e6;
-        }
-
-        body {
-            font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
-            background-color: var(--bg-color);
-            color: var(--text-color);
-            margin: 0;
-            padding: 0;
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-        }
-
-        .container {
-            max-width: 1200px;
-            margin: 2rem auto;
-            padding: 0 1rem;
-        }
-
-        .header {
-            text-align: center;
-            margin-bottom: 2rem;
-        }
-
-        h1 {
-            font-size: 2.5rem;
-            color: var(--primary-color);
-            margin-bottom: 0.5rem;
-        }
-
-        .subtitle {
-            color: var(--secondary-color);
-            font-size: 1.1rem;
-        }
-
-        .card {
-            border-radius: 10px;
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
-            margin-bottom: 2rem;
-            overflow: hidden;
-        }
-
-        .card-header {
-            background-color: var(--primary-color);
-            color: white;
-            padding: 1rem;
-            font-weight: 600;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
-        .card-body {
-            padding: 1.5rem;
-        }
-
-        #transcription {
-            background-color: white;
-            padding: 1.5rem;
-            height: 400px;
-            overflow-y: auto;
-            border-radius: 5px;
-            border: 1px solid var(--border-color);
-            font-size: 1.1rem;
-            line-height: 1.6;
-            min-height: 650px;
-        }
-
-        .transcript-entry {
-            margin-bottom: 1rem;
-            padding-bottom: 1rem;
-            border-bottom: 1px solid var(--border-color);
-        }
-
-        .timestamp {
-            color: var(--secondary-color);
-            font-size: 0.85rem;
-            margin-right: 0.5rem;
-        }
-
-        .transcript-partial {
-            color: var(--secondary-color);
-            opacity: 0.8;
-        }
-
-        .controls {
-            display: flex;
-            flex-wrap: wrap;
-            gap: 1rem;
-            margin-bottom: 1.5rem;
-        }
-
-        .btn {
-            padding: 0.6rem 1.2rem;
-            font-weight: 500;
-            border-radius: 5px;
-            display: flex;
-            align-items: center;
-            gap: 0.15rem;
-            transition: all 0.2s ease;
-        }
-
-        .btn-primary {
-            background-color: var(--primary-color);
-            border-color: var(--primary-color);
-        }
-
-        .btn-primary:hover {
-            background-color: #0b5ed7;
-        }
-
-        .btn-success {
-            background-color: var(--success-color);
-            border-color: var(--success-color);
-        }
-
-        .btn-success:hover {
-            background-color: #157347;
-        }
-
-        .btn-secondary {
-            background-color: var(--secondary-color);
-            border-color: var(--secondary-color);
-        }
-
-        .btn-secondary:hover {
-            background-color: #5c636a;
-        }
-
-        .btn-danger {
-            background-color: #dc3545;
-            border-color: #dc3545;
-        }
-
-        .btn-danger:hover {
-            background-color: #bb2d3b;
-        }
-
-        .btn-icon {
-            font-size: 1.2rem;
-        }
-
-        .settings-panel {
-            margin-top: 1.5rem;
-        }
-
-        .form-group {
-            margin-bottom: 1rem;
-        }
-
-        .form-label {
-            font-weight: 500;
-            margin-bottom: 0.5rem;
-        }
-
-        .form-select, .form-control {
-            border-radius: 5px;
-            padding: 0.5rem;
-            border: 1px solid var(--border-color);
-        }
-
-        .form-check {
-            margin-bottom: 0.5rem;
-        }
-
-        .copy-btn {
-            position: absolute;
-            top: 10px;
-            right: 10px;
-            background-color: rgba(255, 255, 255, 0.8);
-            border: 1px solid var(--border-color);
-            border-radius: 4px;
-            padding: 5px 10px;
-            font-size: 0.9rem;
-            cursor: pointer;
-            transition: all 0.2s ease;
-        }
-
-        .copy-btn:hover {
-            background-color: var(--primary-color);
-            color: white;
-        }
-
-        .footer {
-            margin-top: auto;
-            text-align: center;
-            padding: 2rem 0;
-            background-color: #f1f3f5;
-            border-top: 1px solid var(--border-color);
-        }
-
-        .footer p {
-            color: var(--secondary-color);
-            font-size: 0.9rem;
-            margin: 0;
-        }
-
-        .footer a {
-            color: var(--primary-color);
-            text-decoration: none;
-        }
-
-        .footer a:hover {
-            text-decoration: underline;
-        }
-
-        .status-indicator {
-            display: inline-block;
-            width: 10px;
-            height: 10px;
-            border-radius: 50%;
-            margin-right: 5px;
-        }
-
-        .status-active {
-            background-color: #10b981;
-            box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2);
-        }
-
-        .status-inactive {
-            background-color: #6b7280;
-        }
-
-        .toast-container {
-            position: fixed;
-            top: 20px;
-            right: 20px;
-            z-index: 1000;
-        }
-
-        @media (max-width: 768px) {
-            .container {
-                margin: 1rem auto;
-            }
-
-            h1 {
-                font-size: 2rem;
-            }
-
-            .controls {
-                flex-direction: column;
-            }
-
-            .btn {
-                width: 100%;
-            }
-
-            #transcription {
-                height: 300px;
-            }
-        }
-
-        .card.main-card {
-            min-height: 700px;
-        }
-    </style>
+    <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-    <div class="container">
-        <div class="header">
-            <h1>WhisprRT</h1>
-            <p class="subtitle">基于 Whisper 的本地实时语音转文字工具，完全离线运行，保护隐私</p>
-        </div>
-
-        <div class="row">
-            <div class="col-lg-8">
-                <div class="card main-card">
-                    <div class="card-header">
-                        <span>
-                            <span id="status-indicator" class="status-indicator status-inactive"></span>
-                            <span id="status-text">准备就绪</span>
-                        </span>
-                        <div>
-                            <button id="copyBtn" class="btn btn-sm btn-light" onclick="copyTranscript()">
-                                <i class="bi bi-clipboard"></i> 复制全文
-                            </button>
-                        </div>
-                    </div>
-                    <div class="card-body">
-                        <div id="transcription" class="position-relative"></div>
-                        
-                        <div class="controls mt-3">
-                            <button id="startBtn" class="btn btn-primary" onclick="startListening()">
-                                <i class="bi bi-mic-fill"></i> 开始转写
-                            </button>
-                            <button id="stopBtn" class="btn btn-danger" onclick="stopListening()" disabled>
-                                <i class="bi bi-stop-fill"></i> 停止转写
-                            </button>
-                            <button id="clearBtn" class="btn btn-secondary" onclick="clearTranscript()">
-                                <i class="bi bi-trash"></i> 清空记录
-                            </button>
-                            <button id="saveBtn" class="btn btn-success" onclick="saveText()">
-                                <i class="bi bi-download"></i> 保存文字
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-            
-            <div class="col-lg-4">
-                <div class="card">
-                    <div class="card-header">设置</div>
-                    <div class="card-body">
-                        <!-- 添加音频设备选择 -->
-                        <div class="form-group device-select">
-                            <label for="deviceSelect" class="form-label">麦克风</label>
-                            <select id="deviceSelect" class="form-select" onchange="selectDevice()">
-                                <option value="default">加载中...</option>
-                            </select>
-                            <div id="deviceInfo" class="device-info">正在加载可用设备...</div>
-                        </div>
-
-                        <div class="form-group device-select">
-                            <label for="systemDeviceSelect" class="form-label">电脑音频</label>
-                            <select id="systemDeviceSelect" class="form-select" onchange="selectSystemDevice()">
-                                <option value="off">加载中...</option>
-                            </select>
-                            <div id="systemDeviceInfo" class="device-info">麦克风和电脑播放的声音会混在一起转写。</div>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="modelSelect" class="form-label">选择模型</label>
-                            <select id="modelSelect" class="form-select" onchange="changeModel()">
-                                <option value="tiny">tiny - 最小模型，速度最快</option>
-                                <option value="base">base - 基础模型，速度快</option>
-                                <option value="small">small - 小型模型，平衡</option>
-                                <option value="large-v3-turbo" selected>large-v3-turbo - 大型模型，精度高</option>
-                            </select>
-                            <div id="backendInfo" class="device-info">正在检测推理设备...</div>
-                        </div>
-                        
-                        <div class="form-group">
-                            <label for="languageSelect" class="form-label">语言</label>
-                            <select id="languageSelect" class="form-select" onchange="changeLanguage()">
-                                <option value="zh" selected>中文</option>
-                                <option value="en">英文</option>
-                                <option value="auto">自动检测</option>
-                            </select>
-                        </div>
-                        
-                        <div class="form-check form-switch">
-                            <input class="form-check-input" type="checkbox" id="showTimestamp" checked onchange="toggleTimestamp()">
-                            <label class="form-check-label" for="showTimestamp">显示时间戳</label>
-                        </div>
-
-                        <div class="form-group">
-                            <label class="form-label">显示模式</label>
-                            <div class="btn-group w-100" role="group">
-                                <input type="radio" class="btn-check" name="displayMode" id="segmentsMode" value="segments" checked>
-                                <label class="btn btn-outline-primary" for="segmentsMode">分段显示</label>
-                                
-                                <input type="radio" class="btn-check" name="displayMode" id="transcriptMode" value="transcript">
-                                <label class="btn btn-outline-primary" for="transcriptMode">连续显示</label>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-                
-                <div class="card mt-3">
-                    <div class="card-header">使用说明</div>
-                    <div class="card-body">
-                        <ol>
-                            <li>选择麦克风，电脑音频默认走 BlackHole</li>
-                            <li>选择合适的模型和语言</li>
-                            <li>点击"开始转写"按钮开始录音</li>
-                            <li>说话时会自动转写您的语音</li>
-                            <li>完成后点击"停止转写"</li>
-                            <li>可以复制或保存转写结果</li>
-                        </ol>
-                        <p class="text-muted small">注意：首次加载模型可能需要一些时间，请耐心等待</p>
-                    </div>
-                </div>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="/" aria-label="WhisprRT 首页">
+                <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                <span class="brand-name">Whispr<span>RT</span></span>
+                <span class="brand-divider" aria-hidden="true"></span>
+                <span class="brand-caption">本地语音工作台</span>
+            </a>
+            <div class="topbar-meta">
+                <span class="privacy-pill"><i class="bi bi-shield-check" aria-hidden="true"></i> 本地处理</span>
+                <span class="connection-status"><span id="connectionDot" class="connection-dot"></span><span id="connectionText">正在连接</span></span>
             </div>
         </div>
-    </div>
-    
-    <div class="toast-container"></div>
-    
-    <div class="footer">
-        <p>由 <a href="https://github.com/zhengjim" target="_blank">zhengjim</a> 提供支持 | 基于 Whisper开发</p>
-    </div>
+    </header>
 
+    <main class="workspace">
+        <div class="page-heading">
+            <div>
+                <div class="eyebrow"><span class="eyebrow-line"></span> YOUR VOICE WORKSPACE</div>
+                <h1>实时语音转写<span class="title-dot">.</span></h1>
+                <p>专注聆听，让每一句话自然成文。</p>
+            </div>
+            <div class="heading-note"><i class="bi bi-stars" aria-hidden="true"></i><span>灵感、会议、日常<br><strong>随时记录</strong></span></div>
+        </div>
+
+        <div class="workspace-grid">
+            <section class="transcript-card" aria-labelledby="transcriptTitle">
+                <div class="transcript-header">
+                    <div class="panel-heading">
+                        <div class="panel-icon"><i class="bi bi-file-earmark-text" aria-hidden="true"></i></div>
+                        <div><div class="panel-kicker">LIVE TRANSCRIPT</div><h2 id="transcriptTitle">转写内容</h2></div>
+                    </div>
+                    <div class="transcript-tools">
+                        <div class="view-switch" role="group" aria-label="转写显示模式">
+                            <input type="radio" name="displayMode" id="segmentsMode" value="segments" checked>
+                            <label for="segmentsMode">分段</label>
+                            <input type="radio" name="displayMode" id="transcriptMode" value="transcript">
+                            <label for="transcriptMode">连续</label>
+                        </div>
+                        <button id="copyBtn" class="icon-button" type="button" onclick="copyTranscript()" title="复制全文" aria-label="复制全文"><i class="bi bi-clipboard" aria-hidden="true"></i><span>复制</span></button>
+                    </div>
+                </div>
+                <div class="transcript-meta">
+                    <div class="record-state"><span id="status-indicator" class="status-indicator status-inactive"></span><span id="status-text" role="status">准备就绪</span></div>
+                    <div class="session-meta"><span id="transcriptCount">0 字符</span><span class="meta-divider"></span><i class="bi bi-clock" aria-hidden="true"></i><span id="recordingTime">00:00:00</span></div>
+                </div>
+                <div class="transcript-stage">
+                    <div id="transcription" class="transcription" aria-label="转写文字" aria-live="off" tabindex="0"></div>
+                    <div id="emptyState" class="empty-state" aria-hidden="true">
+                        <div class="empty-art"><div class="empty-art-inner"><span class="sound-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div><span class="empty-sparkle"><i class="bi bi-stars"></i></span></div>
+                        <strong id="emptyTitle">想说什么，就从这里开始</strong>
+                        <p id="emptyHint">点击下方按钮开始转写<br>你的声音会实时变成文字</p>
+                    </div>
+                </div>
+                <div class="action-bar">
+                    <div class="record-actions">
+                        <button id="startBtn" class="button button-primary" type="button" onclick="startListening()"><i class="bi bi-mic-fill" aria-hidden="true"></i><span>开始转写</span></button>
+                        <button id="stopBtn" class="button button-stop" type="button" onclick="stopListening()" disabled><i class="bi bi-stop-fill" aria-hidden="true"></i><span>停止</span></button>
+                    </div>
+                    <div class="file-actions">
+                        <button id="clearBtn" class="button button-ghost" type="button" onclick="clearTranscript()"><i class="bi bi-trash3" aria-hidden="true"></i><span>清空</span></button>
+                        <button id="saveBtn" class="button button-outline" type="button" onclick="saveText()"><i class="bi bi-download" aria-hidden="true"></i><span>保存文字</span></button>
+                    </div>
+                </div>
+                <div class="card-footnote"><i class="bi bi-lock" aria-hidden="true"></i> 转写内容会保存在当前浏览器中</div>
+            </section>
+
+            <aside class="side-column" aria-label="转写设置">
+                <section class="settings-card" aria-labelledby="settingsTitle">
+                    <div class="settings-header"><div><div class="panel-kicker">MAKE IT YOURS</div><h2 id="settingsTitle">转写设置</h2></div><span class="settings-symbol"><i class="bi bi-sliders2" aria-hidden="true"></i></span></div>
+                    <div class="settings-content">
+                        <div class="settings-group">
+                            <div class="group-heading"><span class="group-icon"><i class="bi bi-soundwave" aria-hidden="true"></i></span><div><h3>音频来源</h3><p>选择需要记录的声音</p></div></div>
+                            <div class="field"><label for="deviceSelect">麦克风</label><div class="select-wrap"><select id="deviceSelect" onchange="selectDevice()"><option value="default">加载中...</option></select></div><div id="deviceInfo" class="device-info">正在加载可用设备...</div></div>
+                            <div class="field"><label for="systemDeviceSelect">电脑音频 <span class="optional">可选</span></label><div class="select-wrap"><select id="systemDeviceSelect" onchange="selectSystemDevice()"><option value="off">加载中...</option></select></div><div id="systemDeviceInfo" class="device-info">电脑播放的声音可与麦克风一起转写。</div></div>
+                        </div>
+                        <div class="settings-group">
+                            <div class="group-heading"><span class="group-icon group-icon-purple"><i class="bi bi-stars" aria-hidden="true"></i></span><div><h3>识别偏好</h3><p>按使用场景调整</p></div></div>
+                            <div class="field"><label for="modelSelect">识别模型</label><div class="select-wrap"><select id="modelSelect" onchange="changeModel()"><option value="tiny">tiny · 速度优先</option><option value="base">base · 轻量快速</option><option value="small">small · 速度与精度平衡</option><option value="large-v3-turbo" selected>large-v3-turbo · 精度优先</option></select></div><div id="backendInfo" class="device-info">正在检测推理设备...</div></div>
+                            <div class="field"><label for="languageSelect">识别语言</label><div class="select-wrap"><select id="languageSelect" onchange="changeLanguage()"><option value="zh" selected>中文</option><option value="en">英文</option><option value="auto">自动检测</option></select></div></div>
+                        </div>
+                        <div class="setting-toggle"><div><label for="showTimestamp">显示时间戳</label><p>在每一段前显示时间</p></div><label class="switch"><input type="checkbox" id="showTimestamp" checked onchange="toggleTimestamp()"><span></span></label></div>
+                    </div>
+                </section>
+                <details class="help-card"><summary><span class="help-icon"><i class="bi bi-lightbulb" aria-hidden="true"></i></span><span><strong>使用小提示</strong><small>关于电脑音频和模型</small></span><i class="bi bi-chevron-down help-chevron" aria-hidden="true"></i></summary><div class="help-content"><p>选择麦克风后，点击「开始转写」即可使用。</p><p>要记录电脑播放的声音，请先将系统音频输出路由到所选的虚拟音频设备。</p><p>首次使用模型时可能需要下载；处理完成后可复制或保存文字。</p></div></details>
+                <div class="side-caption"><i class="bi bi-shield-lock" aria-hidden="true"></i><span>模型准备完成后，可离线转写</span></div>
+            </aside>
+        </div>
+        <footer class="footer"><span>WHISPRRT <span class="footer-dot">✳</span> 让表达自由流动</span><a href="https://github.com/zhengjim/WhisprRT" target="_blank" rel="noopener noreferrer">GitHub <i class="bi bi-arrow-up-right" aria-hidden="true"></i></a></footer>
+    </main>
+    <div class="toast-container" aria-live="polite"></div>
     <script>
         // 替换 Socket.IO 连接为原生 WebSocket
         let socket = null;
         let isConnected = false;
         const transcriptionDiv = document.getElementById('transcription');
+        const emptyState = document.getElementById('emptyState');
+        const emptyTitle = document.getElementById('emptyTitle');
+        const emptyHint = document.getElementById('emptyHint');
+        const transcriptCount = document.getElementById('transcriptCount');
+        const recordingTime = document.getElementById('recordingTime');
+        const connectionDot = document.getElementById('connectionDot');
+        const connectionText = document.getElementById('connectionText');
         const startBtn = document.getElementById('startBtn');
         const stopBtn = document.getElementById('stopBtn');
         const statusIndicator = document.getElementById('status-indicator');
@@ -436,9 +147,6 @@
                     transcriptList = JSON.parse(stored);
                     renderTranscription();
                     console.log('已从本地存储恢复转写记录:', transcriptList.length, '条');
-                    if (transcriptList.length > 0) {
-                        showToast(`已恢复 ${transcriptList.length} 条转写记录`, 'success');
-                    }
                 }
             } catch (error) {
                 console.error('从本地存储加载转写记录失败:', error);
@@ -477,7 +185,8 @@
             socket.onopen = function() {
                 console.log('WebSocket 连接已建立');
                 isConnected = true;
-                showToast('已连接到服务器', 'success');
+                connectionText.textContent = '已连接';
+                connectionDot.className = 'connection-dot connected';
                 
                 // 加载音频设备列表
                 loadAudioDevices();
@@ -517,11 +226,13 @@
                         break;
                     case 'audio_level':
                         if (transcriptList.length === 0 && data.data.silent) {
+                            emptyState.hidden = true;
                             transcriptionDiv.textContent = '这几秒几乎没有声音。请对着麦克风说话；电脑里的声音需要把系统输出送到 BlackHole。';
                         }
                         break;
                     case 'notice':
                         if (transcriptList.length === 0) {
+                            emptyState.hidden = true;
                             transcriptionDiv.textContent = data.data.message;
                         } else {
                             showToast(data.data.message, 'info');
@@ -539,6 +250,8 @@
             socket.onclose = function() {
                 console.log('WebSocket 连接已关闭');
                 isConnected = false;
+                connectionText.textContent = '连接已断开';
+                connectionDot.className = 'connection-dot';
                 
                 // 尝试重新连接
                 setTimeout(function() {
@@ -729,10 +442,13 @@
             const item = {
                 text: data.text,
                 timestamp: data.timestamp,
-                utterance: data.utterance
+                utterance: data.utterance,
+                segment_id: data.segment_id
             };
             if (data.replace && transcriptList.length &&
-                transcriptList[transcriptList.length - 1].utterance === data.utterance) {
+                (data.segment_id !== undefined
+                    ? transcriptList[transcriptList.length - 1].segment_id === data.segment_id
+                    : transcriptList[transcriptList.length - 1].utterance === data.utterance)) {
                 transcriptList[transcriptList.length - 1] = item;
             } else {
                 transcriptList.push(item);
@@ -795,6 +511,7 @@
                 const minutes = Math.floor((elapsed % 3600) / 60).toString().padStart(2, '0');
                 const seconds = (elapsed % 60).toString().padStart(2, '0');
                 currentTimestamp = `${hours}:${minutes}:${seconds}`;
+                recordingTime.textContent = currentTimestamp;
             }, 1000);
         }
         
@@ -826,6 +543,8 @@
         // 更新状态指示器
         function updateStatus(running) {
             isRunning = running;
+            emptyTitle.textContent = running ? '正在聆听' : '想说什么，就从这里开始';
+            emptyHint.textContent = running ? '请开始说话，识别到的文字会显示在这里。' : '点击下方按钮开始转写，你的声音会实时变成文字。';
             statusIndicator.className = `status-indicator ${running ? 'status-active' : 'status-inactive'}`;
             statusText.textContent = running ? '正在转写...' : '准备就绪';
             startBtn.disabled = running;
@@ -839,6 +558,7 @@
             // 重置录音计时器
             if (running) {
                 recordingStartTime = Date.now();
+                recordingTime.textContent = '00:00:00';
                 updateRecordingTimer();
             } else {
                 if (recordingTimerInterval) {
@@ -1045,23 +765,7 @@
         // 切换时间戳显示
         function toggleTimestamp() {
             showTimestamp = showTimestampCheckbox.checked;
-            
-            fetch('/toggle_timestamp', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({ show_timestamp: showTimestamp })
-            })
-                .then(response => response.json())
-                .then(data => {
-                    if (data.status === 'success') {
-                        showToast(`时间戳显示已${showTimestamp ? '开启' : '关闭'}`, 'info');
-                    }
-                })
-                .catch(error => {
-                    showToast('请求错误: ' + error, 'error');
-                });
+            renderTranscription();
         }
 
         // 切换显示模式
@@ -1096,8 +800,28 @@
             });
         });
 
+        function displaySegments(items) {
+            // Older saved recordings may contain an entire long utterance in
+            // one item. Reformat those for display without changing saved data.
+            return items.flatMap(item => {
+                if (item.segment_id !== undefined) return [item];
+                const sentences = item.text.match(/[^。！？!?]*[。！？!?]+[”’」』》）)\]]*|[^。！？!?]+$/gu) || [item.text];
+                const parts = [];
+                for (const sentence of sentences) {
+                    const chars = Array.from(sentence.trim());
+                    for (let i = 0; i < chars.length; i += 120) {
+                        parts.push(chars.slice(i, i + 120).join(''));
+                    }
+                }
+                return parts.map((text, i) => ({...item, text, timestamp: i === 0 ? item.timestamp : null}));
+            });
+        }
+
         function renderTranscription() {
             transcriptionDiv.innerHTML = '';
+            const combinedText = transcriptList.map(item => item.text).join('') + partialText;
+            transcriptCount.textContent = `${Array.from(combinedText).length} 字符`;
+            emptyState.hidden = combinedText.length > 0;
             if (currentMode === 'transcript') {
                 // 连续显示：拼接所有分段文本
                 const entry = document.createElement('div');
@@ -1116,7 +840,7 @@
                 transcriptionDiv.appendChild(entry);
             } else {
                 // 分段显示
-                transcriptList.forEach(item => {
+                displaySegments(transcriptList).forEach(item => {
                     const entry = document.createElement('div');
                     entry.className = 'transcript-entry';
                     if (showTimestamp && item.timestamp) {
@@ -1129,20 +853,21 @@
                     text.className = 'transcript-text';
                     text.textContent = item.text;
                     entry.appendChild(text);
-                    entry.style.borderBottom = '1px solid var(--border-color)';
-                    entry.style.marginBottom = '1rem';
-                    entry.style.paddingBottom = '0.5rem';
                     transcriptionDiv.appendChild(entry);
                 });
             }
             if (partialText) {
-                const entry = document.createElement('div');
-                entry.className = 'transcript-entry transcript-partial';
-                const text = document.createElement('span');
-                text.className = 'transcript-text';
-                text.textContent = partialText;
-                entry.appendChild(text);
-                transcriptionDiv.appendChild(entry);
+                const pending = currentMode === 'segments'
+                    ? displaySegments([{text: partialText}]) : [{text: partialText}];
+                pending.forEach(item => {
+                    const entry = document.createElement('div');
+                    entry.className = 'transcript-entry transcript-partial';
+                    const text = document.createElement('span');
+                    text.className = 'transcript-text';
+                    text.textContent = item.text;
+                    entry.appendChild(text);
+                    transcriptionDiv.appendChild(entry);
+                });
             }
             transcriptionDiv.scrollTop = transcriptionDiv.scrollHeight;
         }

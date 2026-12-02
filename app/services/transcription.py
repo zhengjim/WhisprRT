@@ -17,6 +17,7 @@ from app.config import (
 from app.services.whisper import whisper_service
 from app.services.audio import audio_service
 from app.services.streaming import StreamingTranscriber
+from app.services.vad import VoiceActivityDetector
 
 class TranscriptionService:
     """语音转写服务类"""
@@ -50,6 +51,7 @@ class TranscriptionService:
         self.state_lock = threading.Lock()
         self.partial_text = ""
         self.session_id = 0
+        self.next_segment_id = 0
         self.backlog_warned = False
         # 低于这个峰值的片段只是房间底噪，放大后会让模型产生固定幻觉
         self.speech_peak_floor = 0.02
@@ -285,19 +287,7 @@ class TranscriptionService:
 
     def _publish_stream(self, kind, data):
         if kind == "final":
-            seconds = int(max(0, data["start"]))
-            stamp = f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
-            utterance = data["utterance"]
-            if self.transcript and self.transcript[-1].get("utterance") == utterance:
-                item = self.transcript[-1]
-                joiner = " " if (item["text"][-1:].isascii() and item["text"][-1:].isalnum()
-                                   and data["text"][:1].isascii() and data["text"][:1].isalnum()) else ""
-                item["text"] += joiner + data["text"]
-                self.emit("transcription", {**item, "replace": True})
-            else:
-                item = {"text": data["text"], "timestamp": stamp, "utterance": utterance}
-                self.transcript.append(item)
-                self.emit("transcription", dict(item))
+            self._append_confirmed(data)
         elif kind == "partial":
             self.partial_text = data["text"]
             self.emit("transcription_partial", data)
@@ -313,6 +303,55 @@ class TranscriptionService:
             elif backlog < 1:
                 self.backlog_warned = False
 
+    def _append_confirmed(self, data):
+        """Group stable text for display without changing the audio window."""
+        utterance = data["utterance"]
+        words = data.get("words") or [{"text": data["text"], "start": data["start"]}]
+        raw = "".join(word["text"] for word in words)
+        times = [word["start"] for word in words for _ in word["text"]]
+        left = len(raw) - len(raw.lstrip())
+        right = len(raw.rstrip())
+        text, times = raw[left:right], times[left:right]
+        if not text:
+            return
+
+        # Match the previous behavior for English words split between updates.
+        previous = self.transcript[-1] if self.transcript else None
+        if (previous and previous.get("utterance") == utterance
+                and previous["text"][-1:].isascii() and previous["text"][-1:].isalnum()
+                and text[:1].isascii() and text[:1].isalnum()):
+            text, times = " " + text, [times[0]] + times
+
+        touched = []
+        closers = '”’」』》）)]'
+        for index, char in enumerate(text):
+            previous = self.transcript[-1] if self.transcript else None
+            same = previous is not None and previous.get("utterance") == utterance
+            last = previous["text"].rstrip() if same else ""
+            terminal = bool(re.search(r'[。！？!?]+[”’」』》）)\]]*$', last))
+            dot_terminal = bool(re.search(r'\.[”’」』》）)\]]*$', last))
+            if dot_terminal and char.isdigit() and re.search(r'\d\.$', last):
+                dot_terminal = False
+            terminal |= dot_terminal
+            split = not same or ((terminal or len(last) >= 120)
+                                 and char not in closers + '。！？!?.')
+            if split:
+                if char.isspace():
+                    continue
+                seconds = int(max(0, times[index]))
+                stamp = f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+                previous = {"text": "", "timestamp": stamp, "utterance": utterance,
+                            "segment_id": self.next_segment_id}
+                self.next_segment_id += 1
+                self.transcript.append(previous)
+                touched.append((previous, False))
+            elif not touched or touched[-1][0] is not previous:
+                touched.append((previous, True))
+            previous["text"] += char
+
+        for item, replace in touched:
+            self.emit("transcription", {**item, "replace": replace})
+
     def listen_loop(self):
         """Capture continuously, then drain all captured audio before stopping."""
         logger.info("开始语音转写线程")
@@ -324,10 +363,18 @@ class TranscriptionService:
                 self.emit("backend", {"backend": whisper_service.backend, "device": whisper_service.device})
             return result
 
+        try:
+            voice_detector = VoiceActivityDetector(SAMPLE_RATE)
+        except Exception as exc:
+            logger.warning("语音检测不可用，使用基础音量检测: %s", exc)
+            self.emit("notice", {"message": "语音检测不可用，已切换为基础音量检测。"})
+            voice_detector = None
+
         engine = StreamingTranscriber(
             transcribe,
             self._publish_stream,
             sample_rate=SAMPLE_RATE,
+            voice_detector=voice_detector,
         )
         failed = False
         try:
@@ -385,6 +432,7 @@ class TranscriptionService:
             self.stop_requested.clear()
             self.running = True
             self.transcript = []
+            self.next_segment_id = 0
             self.partial_text = ""
             self.backlog_warned = False
             self.session_id += 1

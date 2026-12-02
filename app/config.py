@@ -31,7 +31,9 @@ ANTI_HALLUCINATION_CONFIG = {
     "condition_on_previous_text": False,  # 不依赖前文，提升速度
     "compression_ratio_threshold": 2.4,  # 保持压缩比阈值
     "log_prob_threshold": -1.0,  # 保持对数概率阈值
-    "initial_prompt": "请只转写实际听到的语音内容，忽略背景音乐和噪音。",  # 简化prompt
+    # Whisper treats this as preceding transcript, not an instruction. A
+    # generic instruction here can bias decoding into unrelated subtitles.
+    "initial_prompt": None,
     # 音频检测阈值 - 更宽松以减少处理时间
     "energy_threshold": 0.015,  # 从0.02降低到0.015
     "confidence_threshold": 0.5,  # 从0.6降低到0.5，接受更多结果

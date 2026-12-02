@@ -2,11 +2,44 @@
 
 import ctypes
 import platform
+from pathlib import Path
 
 import numpy as np
 
 from app.config import ANTI_HALLUCINATION_CONFIG, DEFAULT_MODEL, MLX_REPOS, SAMPLE_RATE
 from app.core.logging import logger
+
+
+def _cached_mlx_path(repo_id):
+    """Resolve only a complete local snapshot, without contacting the Hub."""
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        path = Path(snapshot_download(repo_id=repo_id, local_files_only=True))
+    except LocalEntryNotFoundError:
+        return None
+    if (path / "config.json").is_file() and any(
+        (path / name).is_file() for name in ("weights.safetensors", "weights.npz")
+    ):
+        return str(path)
+    logger.warning("本地 MLX 模型缓存不完整，需要联网补全: %s", repo_id)
+    return None
+
+
+def _cached_faster_path(model_name):
+    """Avoid a network check when the CTranslate2 model is already cached."""
+    from faster_whisper.utils import download_model
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        path = Path(download_model(model_name, local_files_only=True))
+    except LocalEntryNotFoundError:
+        return None
+    if all((path / name).is_file() for name in ("model.bin", "config.json", "tokenizer.json")):
+        return str(path)
+    logger.warning("本地 faster-whisper 模型缓存不完整，需要联网补全: %s", model_name)
+    return None
 
 
 class Segment:
@@ -55,7 +88,8 @@ class WhisperService:
 
     def _load_faster(self, model_name, device):
         from faster_whisper import WhisperModel
-        model = WhisperModel(model_name, device=device,
+        model_path = _cached_faster_path(model_name) or model_name
+        model = WhisperModel(model_path, device=device,
                              compute_type="float16" if device == "cuda" else "int8")
         # CTranslate2's generator does work on iteration, so consume it here to
         # detect unavailable CUDA runtimes before reporting successful startup.
@@ -70,8 +104,11 @@ class WhisperService:
         if self.backend == "mlx":
             repo_id = MLX_REPOS[model_name]
             logger.info("正在加载 MLX 模型: %s", repo_id)
-            self._run_mlx(np.zeros(SAMPLE_RATE, dtype=np.float32), "zh", repo_id)
-            self.repo_id = repo_id
+            model_path = _cached_mlx_path(repo_id) or repo_id
+            if model_path != repo_id:
+                logger.info("使用已下载的本地模型缓存: %s", model_path)
+            self._run_mlx(np.zeros(SAMPLE_RATE, dtype=np.float32), "zh", model_path)
+            self.repo_id = model_path
             self.model_name = model_name
             return repo_id
 
@@ -100,7 +137,7 @@ class WhisperService:
             compression_ratio_threshold=config["compression_ratio_threshold"],
             log_prob_threshold=config["log_prob_threshold"],
             initial_prompt=config["initial_prompt"], word_timestamps=True,
-            vad_filter=False,
+            vad_filter=False, max_new_tokens=128,
         )
 
     @staticmethod
@@ -143,5 +180,5 @@ class WhisperService:
             condition_on_previous_text=config["condition_on_previous_text"],
             compression_ratio_threshold=config["compression_ratio_threshold"],
             logprob_threshold=config["log_prob_threshold"], initial_prompt=config["initial_prompt"],
-            word_timestamps=True, verbose=None, fp16=True,
+            word_timestamps=True, verbose=None, fp16=True, sample_len=128,
         )

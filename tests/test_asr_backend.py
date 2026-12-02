@@ -1,6 +1,7 @@
 import importlib.util
 import logging
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -14,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class BackendTests(unittest.TestCase):
     def setUp(self):
         self.modules = {name: types.ModuleType(name) for name in
-                        ("app", "app.core", "app.core.logging", "app.config", "faster_whisper", "ctranslate2", "mlx_whisper")}
-        for name in ("app", "app.core"):
+                        ("app", "app.core", "app.core.logging", "app.config", "faster_whisper", "faster_whisper.utils", "ctranslate2", "mlx_whisper")}
+        for name in ("app", "app.core", "faster_whisper"):
             self.modules[name].__path__ = []
         self.modules["app.core.logging"].logger = logging.getLogger("test-backend")
         config = self.modules["app.config"]
@@ -47,18 +48,55 @@ class BackendTests(unittest.TestCase):
                 seg = types.SimpleNamespace(text="你好", avg_logprob=-0.2, start=0.1, end=0.7, words=[word])
                 return iter([seg]), {"language": kwargs["language"]}
         self.modules["faster_whisper"].WhisperModel = FakeModel
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        def missing_cache(*args, **kwargs):
+            raise LocalEntryNotFoundError("not cached")
+        self.modules["faster_whisper.utils"].download_model = missing_cache
         self.modules["ctranslate2"].get_cuda_device_count = lambda: 0
 
     def test_apple_silicon_loads_mlx_only_and_uses_word_alignment(self):
         seen = []
         self.modules["mlx_whisper"].transcribe = lambda audio, **kw: seen.append(kw) or {"segments": []}
-        service = self.backend.WhisperService(system="Darwin", machine="arm64")
+        with patch.object(self.backend, "_cached_mlx_path", return_value=None):
+            service = self.backend.WhisperService(system="Darwin", machine="arm64")
         self.assertEqual((service.backend, service.device), ("mlx", "metal"))
         service.transcribe(np.zeros(100), "auto")
         self.assertEqual(seen[-1]["path_or_hf_repo"], "mlx-community/whisper-large-v3-turbo")
         self.assertIsNone(seen[-1]["language"])
         self.assertTrue(seen[-1]["word_timestamps"])
+        self.assertEqual(seen[-1]["sample_len"], 128)
         self.assertFalse(self.instances)
+
+    def test_mlx_uses_complete_local_cache_without_network(self):
+        seen = []
+        self.modules["mlx_whisper"].transcribe = lambda audio, **kw: seen.append(kw) or {"segments": []}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "config.json").touch()
+            (path / "weights.safetensors").touch()
+            with patch("huggingface_hub.snapshot_download", return_value=str(path)) as download:
+                service = self.backend.WhisperService(system="Darwin", machine="arm64")
+                service.transcribe(np.zeros(100), "zh")
+            download.assert_called_once_with(repo_id="mlx-community/whisper-large-v3-turbo", local_files_only=True)
+            self.assertEqual(seen[0]["path_or_hf_repo"], str(path))
+            self.assertEqual(seen[1]["path_or_hf_repo"], str(path))
+
+    def test_mlx_downloads_when_cache_is_incomplete(self):
+        seen = []
+        self.modules["mlx_whisper"].transcribe = lambda audio, **kw: seen.append(kw) or {"segments": []}
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "config.json").touch()
+            with patch("huggingface_hub.snapshot_download", return_value=temp):
+                self.backend.WhisperService(system="Darwin", machine="arm64")
+        self.assertEqual(seen[0]["path_or_hf_repo"], "mlx-community/whisper-large-v3-turbo")
+
+    def test_mlx_attempts_download_when_no_cache_exists(self):
+        from huggingface_hub.errors import LocalEntryNotFoundError
+        seen = []
+        self.modules["mlx_whisper"].transcribe = lambda audio, **kw: seen.append(kw) or {"segments": []}
+        with patch("huggingface_hub.snapshot_download", side_effect=LocalEntryNotFoundError("not cached")):
+            self.backend.WhisperService(system="Darwin", machine="arm64")
+        self.assertEqual(seen[0]["path_or_hf_repo"], "mlx-community/whisper-large-v3-turbo")
 
     def test_windows_without_cuda_uses_cpu_and_normalises_words(self):
         service = self.backend.WhisperService(system="Windows", machine="AMD64")
@@ -67,6 +105,22 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(segments[0].words, [{"word": "你好", "start": 0.1, "end": 0.7}])
         self.assertEqual(self.instances[0].compute_type, "int8")
         self.assertTrue(self.instances[0].calls[-1]["word_timestamps"])
+        self.assertEqual(self.instances[0].calls[-1]["max_new_tokens"], 128)
+
+    def test_windows_faster_whisper_uses_complete_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for name in ("model.bin", "config.json", "tokenizer.json"):
+                (Path(temp) / name).touch()
+            self.modules["faster_whisper.utils"].download_model = lambda model, **kw: temp if kw.get("local_files_only") else self.fail("unexpected network")
+            self.backend.WhisperService(system="Windows", machine="AMD64")
+            self.assertEqual(self.instances[0].model, temp)
+
+    def test_windows_faster_whisper_downloads_if_cache_incomplete(self):
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / "config.json").touch()
+            self.modules["faster_whisper.utils"].download_model = lambda model, **kw: temp
+            self.backend.WhisperService(system="Windows", machine="AMD64")
+            self.assertEqual(self.instances[0].model, "large-v3-turbo")
 
     def test_windows_cuda_load_failure_retries_cpu(self):
         self.modules["ctranslate2"].get_cuda_device_count = lambda: 1
