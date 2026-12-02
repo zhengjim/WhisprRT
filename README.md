@@ -14,7 +14,9 @@ WhisprRT 使用 Whisper 模型在本机进行推理，网页通过本地服务�
 - **双音源与自动说话人标注**：选择麦克风并可同时接入电脑音频回环设备；双音源开启时基于通道能量自动标注 **`[我]` / `[对方]`**，并提供实时音频电平条、设备热刷新与非 16kHz 硬件自动重采样。
 - **离线音视频文件转写**：支持点击导入或直接拖入 `.mp3` / `.wav` / `.m4a` / `.mp4` / `.flac` / `.ogg` / `.webm` 等文件进行本地离线转写，并实时展示进度。
 - **专业热词定制与偏好记忆**：支持填写专业术语、产品名或人名作为识别提示词；模型、语言、热词与 AI 接口配置自动持久化在本机 `~/.whisprrt/settings.json`（权限 `0600`）。
-- **本地 AI 会议纪要**：内置「会议纪要 / 要点速览 / 口语润色」三种模板，零额外依赖对接本机 **Ollama / LM Studio** 或任意 OpenAI 兼容接口，生成结果自动随历史记录存档并支持导出 Markdown。
+- **本地 AI 会议纪要**：内置「会议纪要 / 要点速览 / 口语润色」三种模板，零额外依赖对接本机 **Ollama / LM Studio** 或任意 OpenAI 兼容接口，支持**一键探测本机模型**与 **SSE 实时流式输出**，生成结果自动随历史记录存档并导出 Markdown。
+- **正文内查找、深色模式与快捷键**：支持 `Ctrl/⌘ + K` 在长会议记录中即时检索高亮与跳转、一键切换护眼深色模式，以及 `Space` / `Alt+M` / `Alt+S` 等高效键盘快捷键。
+- **CLI 离线批处理与健康检查**：除了浏览器工作台，还支持 `whisprrt transcribe <音视频文件> -f srt -o out.srt` 直接从终端离线转写导出，并提供 `GET /health` 探活端点。
 - **本地历史库、在线校对与多格式导出**：每次转写自动归档至本地 SQLite 数据库（`~/.whisprrt/whisprrt.db`），支持全文检索、重命名、点击段落文字在线改错字，以及内存流导出 **TXT / Markdown / SRT 字幕 / JSON**。
 - **本地推理、后台预热与缓存管理**：Apple Silicon 使用 MLX；其他平台使用 faster-whisper，并根据可用硬件选择设备。支持后台预热模型，并可在界面直接查看各模型本地缓存大小、一键清理闲置权重。
 - **多语种幻觉抑制**：结合语音活动检测、重叠音频窗口，以及针对中英文已知片尾字幕幻觉和异常连续重复的过滤机制。
@@ -49,6 +51,9 @@ uv run whisprrt --open
 ```bash
 # 指定端口、默认模型或国内 Hugging Face 镜像
 uv run whisprrt --port 8000 --model small --hf-mirror https://hf-mirror.com --open
+
+# 命令行直接离线转写本地音视频文件（支持 txt / md / srt / json）
+uv run whisprrt transcribe meeting.mp4 --model small -f srt -o meeting.srt
 ```
 
 默认只监听本机 `127.0.0.1:8000`，避免局域网设备未授权访问麦克风或转写记录；如需局域网访问，可显式传入 `--host 0.0.0.0`（或设置环境变量 `WHISPRRT_HOST` / `WHISPRRT_PORT`）。

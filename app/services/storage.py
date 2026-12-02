@@ -169,11 +169,11 @@ class StorageService:
                     SELECT DISTINCT s.*
                     FROM sessions s
                     LEFT JOIN segments seg ON seg.session_id = s.id
-                    WHERE s.title LIKE ? OR seg.text LIKE ?
+                    WHERE s.title LIKE ? OR seg.text LIKE ? OR s.summary LIKE ?
                     ORDER BY s.updated_at DESC, s.id DESC
                     LIMIT ?
                     """,
-                    (like, like, limit),
+                    (like, like, like, limit),
                 ).fetchall()
             else:
                 rows = self._conn.execute(
@@ -199,6 +199,7 @@ class StorageService:
                 preview = " ".join(r["text"] for r in preview_row)[:90]
                 item = dict(row)
                 item["preview"] = preview
+                item["has_summary"] = bool(str(item.get("summary") or "").strip())
                 results.append(item)
             return results
 

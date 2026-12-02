@@ -24,6 +24,8 @@ const pauseBtn = document.getElementById('pauseBtn');
 const pauseBtnText = document.getElementById('pauseBtnText');
 const stopBtn = document.getElementById('stopBtn');
 const clearBtn = document.getElementById('clearBtn');
+const newRecordingBtn = document.getElementById('newRecordingBtn');
+const drawerNewRecordingBtn = document.getElementById('drawerNewRecordingBtn');
 const saveBtn = document.getElementById('saveBtn');
 const importFileBtn = document.getElementById('importFileBtn');
 const mediaFileInput = document.getElementById('mediaFileInput');
@@ -82,11 +84,19 @@ const summaryEmpty = document.getElementById('summaryEmpty');
 const summaryOutputWrap = document.getElementById('summaryOutputWrap');
 const summaryOutput = document.getElementById('summaryOutput');
 const summaryMetaLabel = document.getElementById('summaryMetaLabel');
+const llmApiFormatSelect = document.getElementById('llmApiFormatSelect');
+const llmFormatHint = document.getElementById('llmFormatHint');
 const llmBaseUrlInput = document.getElementById('llmBaseUrlInput');
 const llmModelInput = document.getElementById('llmModelInput');
 const llmApiKeyInput = document.getElementById('llmApiKeyInput');
 const llmConfigHint = document.getElementById('llmConfigHint');
 const clearApiKeyBtn = document.getElementById('clearApiKeyBtn');
+const stopSummaryBtn = document.getElementById('stopSummaryBtn');
+const detectLlmModelsBtn = document.getElementById('detectLlmModelsBtn');
+const detectedLlmModels = document.getElementById('detectedLlmModels');
+const transcriptSearchBar = document.getElementById('transcriptSearchBar');
+const transcriptSearchInput = document.getElementById('transcriptSearchInput');
+const transcriptSearchCount = document.getElementById('transcriptSearchCount');
 
 let isRunning = false;
 let isPaused = false;
@@ -112,8 +122,12 @@ let currentSessionTitle = '';
 let currentSessionSummary = '';
 let summaryPreset = 'meeting';
 let isGeneratingSummary = false;
+let summaryAbortController = null;
 let lastSavedHotwords = '';
 let hasSavedLlmApiKey = false;
+let transcriptSearchQuery = '';
+let transcriptSearchIndex = -1;
+let transcriptSearchMarks = [];
 let historySessions = [];
 let activeDialogResolver = null;
 let activeDialogMode = 'confirm';
@@ -121,6 +135,7 @@ let activeDialogMode = 'confirm';
 const customSelectRegistry = new Map();
 const STORAGE_KEY = 'whisprrt_transcript_list';
 const PREFS_KEY = 'whisprrt_ui_prefs';
+const THEME_KEY = 'whisprrt_theme';
 const SPEAKER_LABELS = { me: '我', system: '对方' };
 
 /* ==================== 品牌自定义下拉框组件 ==================== */
@@ -269,8 +284,15 @@ function enhanceCustomSelect(selectEl) {
 }
 
 function initAllCustomSelects() {
-    [deviceSelect, systemDeviceSelect, modelSelect, languageSelect, exportFormatSelect]
+    [deviceSelect, systemDeviceSelect, modelSelect, languageSelect, exportFormatSelect, llmApiFormatSelect]
         .forEach(enhanceCustomSelect);
+}
+
+function isEditableTarget(target) {
+    if (!target) return false;
+    const tag = String(target.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return Boolean(target.isContentEditable);
 }
 
 if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
@@ -278,10 +300,66 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeAllCustomSelects();
-            if (appDialog && !appDialog.hidden) closeAppDialog(null);
-            if (helpModal && !helpModal.hidden) closeHelpModal();
-            if (historyDrawer && !historyDrawer.hidden) closeHistoryDrawer();
-            if (summaryDrawer && !summaryDrawer.hidden) closeSummaryDrawer();
+            if (appDialog && !appDialog.hidden) {
+                closeAppDialog(null);
+                return;
+            }
+            if (helpModal && !helpModal.hidden) {
+                closeHelpModal();
+                return;
+            }
+            if (historyDrawer && !historyDrawer.hidden) {
+                closeHistoryDrawer();
+                return;
+            }
+            if (summaryDrawer && !summaryDrawer.hidden) {
+                closeSummaryDrawer();
+                return;
+            }
+            if (transcriptSearchBar && !transcriptSearchBar.hidden) {
+                closeTranscriptSearch();
+            }
+            return;
+        }
+
+        const keyLower = String(e.key || '').toLowerCase();
+        if ((e.metaKey || e.ctrlKey) && keyLower === 'k') {
+            e.preventDefault();
+            toggleTranscriptSearch();
+            return;
+        }
+
+        if (isEditableTarget(e.target)) return;
+        if ((appDialog && !appDialog.hidden) || (helpModal && !helpModal.hidden)) return;
+
+        if (e.altKey && !e.ctrlKey && !e.metaKey) {
+            if (keyLower === 'm') {
+                e.preventDefault();
+                toggleAudioSource('mic');
+            } else if (keyLower === 's') {
+                e.preventDefault();
+                toggleAudioSource('system');
+            } else if (keyLower === 'a') {
+                e.preventDefault();
+                if (summaryDrawer && !summaryDrawer.hidden) closeSummaryDrawer();
+                else openSummaryDrawer();
+            } else if (keyLower === 'h') {
+                e.preventDefault();
+                if (historyDrawer && !historyDrawer.hidden) closeHistoryDrawer();
+                else openHistoryDrawer();
+            } else if (keyLower === 'r') {
+                e.preventDefault();
+                toggleRecordOrPauseShortcut();
+            }
+            return;
+        }
+
+        if (e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+            const tag = String((e.target && e.target.tagName) || '').toUpperCase();
+            if (tag !== 'BUTTON' && tag !== 'A') {
+                e.preventDefault();
+                toggleRecordOrPauseShortcut();
+            }
         }
     });
 }
@@ -532,6 +610,8 @@ function syncControlsState() {
     if (systemDeviceSelect) systemDeviceSelect.disabled = busy;
     if (refreshDevicesBtn) refreshDevicesBtn.disabled = busy;
     if (clearBtn) clearBtn.disabled = busy;
+    if (newRecordingBtn) newRecordingBtn.disabled = busy;
+    if (drawerNewRecordingBtn) drawerNewRecordingBtn.disabled = busy;
     if (saveBtn) saveBtn.disabled = busy;
     if (exportFormatSelect) exportFormatSelect.disabled = busy;
     refreshAllCustomSelects();
@@ -1115,12 +1195,24 @@ function renderHistoryList() {
         titleEl.className = 'history-item-title';
         titleEl.textContent = session.title;
 
+        const tags = document.createElement('div');
+        tags.className = 'history-tags';
+
+        const hasSummary = Boolean(session.has_summary || (session.summary && String(session.summary).trim()));
+        if (hasSummary) {
+            const summaryTag = document.createElement('span');
+            summaryTag.className = 'history-summary-tag';
+            summaryTag.textContent = 'AI 纪要';
+            tags.appendChild(summaryTag);
+        }
+
         const tag = document.createElement('span');
         tag.className = `history-source-tag${session.source === 'file' ? ' is-file' : ''}`;
         tag.textContent = session.source === 'file' ? '文件' : '录音';
+        tags.appendChild(tag);
 
         top.appendChild(titleEl);
-        top.appendChild(tag);
+        top.appendChild(tags);
 
         const preview = document.createElement('p');
         preview.className = 'history-item-preview';
@@ -1454,7 +1546,11 @@ function createSegmentElement(item, isPartial = false) {
     }
     const text = document.createElement('span');
     text.className = isPartial ? 'transcript-text' : 'transcript-text is-editable';
-    text.textContent = item.text;
+    if (!isPartial && transcriptSearchQuery) {
+        appendHighlightedText(text, item.text, transcriptSearchQuery);
+    } else {
+        text.textContent = item.text;
+    }
     if (!isPartial && item.segment_id !== undefined) {
         text.title = '点击在线修改文字';
         text.onclick = () => startInlineSegmentEdit(item.segment_id, text);
@@ -1526,7 +1622,7 @@ function handleTranscription(data) {
     }
     saveTranscriptToStorage();
 
-    if (currentMode === 'segments' && item.segment_id !== undefined && transcriptionDiv && transcriptionDiv.children) {
+    if (!transcriptSearchQuery && currentMode === 'segments' && item.segment_id !== undefined && transcriptionDiv && transcriptionDiv.children) {
         removePartialNodes();
         const existingCount = transcriptionDiv.children.length;
         if (isReplace && existingCount === transcriptList.length && prevSpeaker === item.speaker) {
@@ -1733,6 +1829,7 @@ function startListening() {
                 partialText = '';
                 autoFollowBottom = true;
                 updateSessionHeader(data.session_id, data.session_title);
+                setCurrentSummary('');
                 saveTranscriptToStorage();
                 renderTranscription();
                 updateStatus(true, false, 0);
@@ -1778,6 +1875,39 @@ function stopListening() {
         })
         .catch(error => {
             updateStatus(true, isPaused);
+            showToast('请求错误: ' + error, 'error');
+        });
+}
+
+function createNewRecording() {
+    if (isRunning || isStopping || isFileTranscribing) {
+        showToast('请先停止当前转写，再新建录音', 'info');
+        return;
+    }
+    closeHistoryDrawer();
+    closeSummaryDrawer();
+    if (transcriptList.length === 0 && !partialText && (currentSessionId === null || currentSessionId === undefined)) {
+        showToast('当前已是空白录音，点击「开始转写」即可录音', 'info');
+        return;
+    }
+    fetch('/clear', { method: 'POST' })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status !== 'cleared') {
+                showToast(data.message || '新建录音失败', 'error');
+                return;
+            }
+            transcriptList = [];
+            partialText = '';
+            updateSessionHeader(null, '');
+            setCurrentSummary('');
+            recordingTime.textContent = '00:00:00';
+            clearTranscriptFromStorage();
+            renderTranscription();
+            renderHistoryList();
+            showToast('已新建空白录音（原记录已保留在历史记录中）', 'success');
+        })
+        .catch(error => {
             showToast('请求错误: ' + error, 'error');
         });
 }
@@ -2009,6 +2139,7 @@ function displaySegments(items) {
 
 function renderTranscription() {
     transcriptionDiv.innerHTML = '';
+    transcriptSearchMarks = [];
     updateTranscriptCounters();
 
     if (currentMode === 'transcript') {
@@ -2023,7 +2154,12 @@ function renderTranscription() {
             }
             const text = document.createElement('span');
             text.className = 'transcript-text';
-            text.textContent = transcriptList.map(item => item.text).join(' ');
+            const joined = transcriptList.map(item => item.text).join(' ');
+            if (transcriptSearchQuery) {
+                appendHighlightedText(text, joined, transcriptSearchQuery);
+            } else {
+                text.textContent = joined;
+            }
             entry.appendChild(text);
             transcriptionDiv.appendChild(entry);
         }
@@ -2034,10 +2170,45 @@ function renderTranscription() {
     }
 
     appendPartialNodes();
-    scrollToBottom();
+    if (transcriptSearchQuery) {
+        syncTranscriptSearchHighlight(false);
+    } else {
+        updateTranscriptSearchCountUI();
+        scrollToBottom();
+    }
 }
 
 /* ==================== 热词设置、模型缓存与 AI 会议纪要 ==================== */
+
+function getSelectedLlmApiFormat() {
+    const val = llmApiFormatSelect ? (llmApiFormatSelect.value || '').trim() : '';
+    return val === 'anthropic-messages' ? 'anthropic-messages' : 'openai-chat';
+}
+
+function syncLlmFormatUI() {
+    const fmt = getSelectedLlmApiFormat();
+    const isAnthropic = fmt === 'anthropic-messages';
+    if (llmFormatHint) {
+        llmFormatHint.textContent = isAnthropic
+            ? '请求 POST /v1/messages · x-api-key + anthropic-version'
+            : '请求 POST /chat/completions · Authorization Bearer';
+    }
+    if (llmBaseUrlInput) {
+        llmBaseUrlInput.placeholder = isAnthropic
+            ? 'https://api.anthropic.com/v1'
+            : 'http://127.0.0.1:11434/v1';
+    }
+    if (llmModelInput) {
+        llmModelInput.placeholder = isAnthropic
+            ? 'claude-sonnet-4-5'
+            : 'qwen2.5:7b';
+    }
+    refreshCustomSelect(llmApiFormatSelect);
+}
+
+function onLlmApiFormatChange() {
+    syncLlmFormatUI();
+}
 
 function applyUserSettings(settings) {
     if (!settings) return;
@@ -2046,6 +2217,12 @@ function applyUserSettings(settings) {
         if (hotwordsInput) hotwordsInput.value = settings.hotwords;
     }
     const llm = settings.llm || {};
+    if (llmApiFormatSelect) {
+        llmApiFormatSelect.value = llm.api_format === 'anthropic-messages'
+            ? 'anthropic-messages'
+            : 'openai-chat';
+        syncLlmFormatUI();
+    }
     if (llmBaseUrlInput && llm.base_url) {
         llmBaseUrlInput.value = llm.base_url;
     }
@@ -2066,7 +2243,8 @@ function applyUserSettings(settings) {
         selectSummaryPreset(llm.preset, false);
     }
     if (llmConfigHint) {
-        llmConfigHint.textContent = llm.model || 'Ollama';
+        const protoLabel = llm.api_format === 'anthropic-messages' ? 'Anthropic' : 'OpenAI';
+        llmConfigHint.textContent = llm.model ? `${protoLabel} · ${llm.model}` : protoLabel;
     }
 }
 
@@ -2286,21 +2464,32 @@ function selectSummaryPreset(preset, persist = true) {
 
 function applyLlmQuickPreset(kind) {
     if (kind === 'ollama') {
+        if (llmApiFormatSelect) llmApiFormatSelect.value = 'openai-chat';
+        syncLlmFormatUI();
         if (llmBaseUrlInput) llmBaseUrlInput.value = 'http://127.0.0.1:11434/v1';
         if (llmModelInput) llmModelInput.value = 'qwen2.5:7b';
-        showToast('已填入本地 Ollama 默认地址，可按需修改模型名并保存', 'info');
+        showToast('已填入 Ollama 默认地址（OpenAI 兼容），可按需修改模型名并保存', 'info');
     } else if (kind === 'lmstudio') {
+        if (llmApiFormatSelect) llmApiFormatSelect.value = 'openai-chat';
+        syncLlmFormatUI();
         if (llmBaseUrlInput) llmBaseUrlInput.value = 'http://127.0.0.1:1234/v1';
         if (llmModelInput) llmModelInput.value = 'qwen2.5-7b-instruct';
-        showToast('已填入本地 LM Studio 默认地址，请确认模型名后保存', 'info');
+        showToast('已填入 LM Studio 默认地址（OpenAI 兼容），请确认模型名后保存', 'info');
+    } else if (kind === 'anthropic') {
+        if (llmApiFormatSelect) llmApiFormatSelect.value = 'anthropic-messages';
+        syncLlmFormatUI();
+        if (llmBaseUrlInput) llmBaseUrlInput.value = 'https://api.anthropic.com/v1';
+        if (llmModelInput) llmModelInput.value = 'claude-sonnet-4-5';
+        showToast('已切换为 Anthropic Messages 格式，可填入官方或第三方网关地址及 Key 后保存', 'info');
     }
 }
 
 function saveLlmSettings() {
     const base_url = llmBaseUrlInput ? llmBaseUrlInput.value.trim() : '';
+    const api_format = getSelectedLlmApiFormat();
     const model = llmModelInput ? llmModelInput.value.trim() : '';
     const api_key = llmApiKeyInput ? llmApiKeyInput.value.trim() : '';
-    const payload = { base_url, model, preset: summaryPreset };
+    const payload = { base_url, api_format, model, preset: summaryPreset };
     if (api_key) {
         payload.api_key = api_key;
     }
@@ -2314,7 +2503,7 @@ function saveLlmSettings() {
         .then(data => {
             if (data.status === 'success' && data.settings) {
                 applyUserSettings(data.settings);
-                showToast('本地 AI 接口配置已保存', 'success');
+                showToast('AI 网关接口配置已保存', 'success');
             } else {
                 showToast(data.message || '保存配置失败', 'error');
             }
@@ -2350,8 +2539,12 @@ function generateMeetingSummary() {
     isGeneratingSummary = true;
     if (generateSummaryBtn) generateSummaryBtn.disabled = true;
     if (generateSummaryText) generateSummaryText.textContent = '生成中...';
+    if (stopSummaryBtn) stopSummaryBtn.hidden = false;
 
-    const body = { preset: summaryPreset };
+    const body = {
+        preset: summaryPreset,
+        api_format: getSelectedLlmApiFormat(),
+    };
     if (currentSessionId !== null && currentSessionId !== undefined) {
         body.session_id = currentSessionId;
     }
@@ -2365,29 +2558,329 @@ function generateMeetingSummary() {
         body.api_key = llmApiKeyInput.value.trim();
     }
 
-    fetch('/summary/generate', {
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    summaryAbortController = controller;
+
+    const finishGeneration = () => {
+        isGeneratingSummary = false;
+        summaryAbortController = null;
+        if (generateSummaryBtn) generateSummaryBtn.disabled = false;
+        if (generateSummaryText) generateSummaryText.textContent = '生成纪要';
+        if (stopSummaryBtn) stopSummaryBtn.hidden = true;
+    };
+
+    const runFallbackGenerate = () => fetch('/summary/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
+        signal: controller ? controller.signal : undefined,
     })
         .then(response => response.json())
         .then(data => {
             if (data.status === 'success') {
-                const label = `由 ${data.model || '本地 AI'} 生成${data.session_id ? ' · 已自动保存' : ''}`;
+                const label = `由 ${data.model || 'AI 网关'} 生成${data.session_id ? ' · 已自动保存' : ''}`;
                 setCurrentSummary(data.summary || '', label);
+                loadHistorySessions(historySearchInput ? historySearchInput.value : '');
                 showToast('会议纪要已生成', 'success');
             } else {
                 showToast(data.message || '生成纪要失败', 'error');
             }
+        });
+
+    fetch('/summary/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller ? controller.signal : undefined,
+    })
+        .then(async response => {
+            const contentType = (response.headers && response.headers.get('Content-Type')) || '';
+            if (!response.ok || contentType.includes('application/json')) {
+                const errData = await response.json().catch(() => ({}));
+                showToast(errData.message || '生成纪要失败', 'error');
+                return;
+            }
+            if (!response.body || typeof response.body.getReader !== 'function') {
+                await runFallbackGenerate();
+                return;
+            }
+
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder('utf-8');
+            let buffer = '';
+            let assembled = '';
+            setCurrentSummary('', '正在实时生成纪要...');
+            if (summaryEmpty) summaryEmpty.hidden = true;
+            if (summaryOutputWrap) summaryOutputWrap.hidden = false;
+
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, { stream: true });
+                const parts = buffer.split('\n\n');
+                buffer = parts.pop() || '';
+                for (const block of parts) {
+                    const lines = block.split('\n');
+                    let eventName = 'message';
+                    let dataLine = '';
+                    for (const line of lines) {
+                        if (line.startsWith('event:')) eventName = line.slice(6).trim();
+                        else if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+                    }
+                    if (!dataLine) continue;
+                    let parsed = null;
+                    try { parsed = JSON.parse(dataLine); } catch { continue; }
+
+                    if (eventName === 'delta' && parsed.delta) {
+                        assembled += parsed.delta;
+                        setCurrentSummary(assembled, '正在实时生成纪要...');
+                        if (summaryOutput) summaryOutput.scrollTop = summaryOutput.scrollHeight;
+                    } else if (eventName === 'done') {
+                        const finalText = (parsed.summary || assembled).trim();
+                        const label = `由 ${parsed.model || 'AI 网关'} 生成${parsed.session_id ? ' · 已自动保存' : ''}`;
+                        setCurrentSummary(finalText, label);
+                        loadHistorySessions(historySearchInput ? historySearchInput.value : '');
+                        showToast('会议纪要已生成', 'success');
+                    } else if (eventName === 'error') {
+                        showToast(parsed.message || '生成纪要失败', 'error');
+                    }
+                }
+            }
         })
         .catch(error => {
+            if (error && error.name === 'AbortError') {
+                showToast('已停止生成纪要', 'info');
+                return;
+            }
             showToast('生成纪要请求失败: ' + error, 'error');
         })
+        .finally(finishGeneration);
+}
+
+function abortMeetingSummary() {
+    if (summaryAbortController) {
+        summaryAbortController.abort();
+    }
+}
+
+function renderDetectedLlmModels(models) {
+    if (!detectedLlmModels) return;
+    detectedLlmModels.innerHTML = '';
+    if (!models || !models.length) {
+        detectedLlmModels.hidden = true;
+        return;
+    }
+    detectedLlmModels.hidden = false;
+    const currentModel = llmModelInput ? llmModelInput.value.trim() : '';
+    models.forEach(name => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = `model-chip${name === currentModel ? ' is-selected' : ''}`;
+        chip.textContent = name;
+        chip.onclick = () => {
+            if (llmModelInput) llmModelInput.value = name;
+            renderDetectedLlmModels(models);
+            showToast(`已选中模型：${name}，点击「保存接口配置」生效`, 'info');
+        };
+        detectedLlmModels.appendChild(chip);
+    });
+}
+
+function detectLocalLlmModels() {
+    if (detectLlmModelsBtn) detectLlmModelsBtn.disabled = true;
+    const payload = {
+        api_format: getSelectedLlmApiFormat(),
+    };
+    if (llmBaseUrlInput && llmBaseUrlInput.value.trim()) {
+        payload.base_url = llmBaseUrlInput.value.trim();
+    }
+    if (llmApiKeyInput && llmApiKeyInput.value.trim()) {
+        payload.api_key = llmApiKeyInput.value.trim();
+    }
+    fetch('/summary/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status !== 'success') {
+                showToast(data.message || '探测可用模型失败', 'error');
+                return;
+            }
+            const models = data.models || [];
+            renderDetectedLlmModels(models);
+            if (models.length) {
+                if (llmModelInput && !llmModelInput.value.trim()) {
+                    llmModelInput.value = models[0];
+                }
+                showToast(`已发现 ${models.length} 个可用模型`, 'success');
+            } else {
+                showToast('网关已连通，但未返回模型列表（可手动填写模型名称）', 'info');
+            }
+        })
+        .catch(error => showToast('探测失败: ' + error, 'error'))
         .finally(() => {
-            isGeneratingSummary = false;
-            if (generateSummaryBtn) generateSummaryBtn.disabled = false;
-            if (generateSummaryText) generateSummaryText.textContent = '生成纪要';
+            if (detectLlmModelsBtn) detectLlmModelsBtn.disabled = false;
         });
+}
+
+/* ==================== 主题切换、正文内查找与快捷键 ==================== */
+
+function applyTheme(theme, persist = true) {
+    const next = theme === 'dark' ? 'dark' : 'light';
+    if (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.setAttribute === 'function') {
+        document.documentElement.setAttribute('data-theme', next);
+    }
+    if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && typeof meta.setAttribute === 'function') {
+            meta.setAttribute('content', next === 'dark' ? '#101019' : '#f7f7fa');
+        }
+    }
+    if (persist) {
+        try { localStorage.setItem(THEME_KEY, next); } catch {}
+    }
+    return next;
+}
+
+function toggleTheme() {
+    const current = (typeof document !== 'undefined' && document.documentElement && typeof document.documentElement.getAttribute === 'function')
+        ? document.documentElement.getAttribute('data-theme')
+        : 'light';
+    const next = applyTheme(current === 'dark' ? 'light' : 'dark', true);
+    showToast(next === 'dark' ? '已切换至深色模式' : '已切换至浅色模式', 'info');
+}
+
+function appendHighlightedText(container, rawText, query) {
+    const source = String(rawText || '');
+    const needle = String(query || '').trim();
+    if (!needle) {
+        container.textContent = source;
+        return;
+    }
+    const lowerSource = source.toLowerCase();
+    const lowerNeedle = needle.toLowerCase();
+    let offset = 0;
+    let foundIndex = lowerSource.indexOf(lowerNeedle, offset);
+    if (foundIndex === -1) {
+        container.textContent = source;
+        return;
+    }
+    while (foundIndex !== -1) {
+        if (foundIndex > offset) {
+            const plain = document.createElement('span');
+            plain.textContent = source.slice(offset, foundIndex);
+            container.appendChild(plain);
+        }
+        const mark = document.createElement('mark');
+        mark.className = 'search-mark';
+        mark.textContent = source.slice(foundIndex, foundIndex + needle.length);
+        container.appendChild(mark);
+        transcriptSearchMarks.push(mark);
+        offset = foundIndex + needle.length;
+        foundIndex = lowerSource.indexOf(lowerNeedle, offset);
+    }
+    if (offset < source.length) {
+        const tail = document.createElement('span');
+        tail.textContent = source.slice(offset);
+        container.appendChild(tail);
+    }
+}
+
+function updateTranscriptSearchCountUI() {
+    if (!transcriptSearchCount) return;
+    const total = transcriptSearchMarks.length;
+    if (!total) {
+        transcriptSearchCount.textContent = '0 / 0';
+        return;
+    }
+    const displayIdx = Math.max(0, Math.min(total - 1, transcriptSearchIndex)) + 1;
+    transcriptSearchCount.textContent = `${displayIdx} / ${total}`;
+}
+
+function syncTranscriptSearchHighlight(shouldScroll = true) {
+    const total = transcriptSearchMarks.length;
+    if (!total) {
+        transcriptSearchIndex = -1;
+        updateTranscriptSearchCountUI();
+        return;
+    }
+    if (transcriptSearchIndex < 0 || transcriptSearchIndex >= total) {
+        transcriptSearchIndex = 0;
+    }
+    transcriptSearchMarks.forEach((mark, idx) => {
+        mark.className = idx === transcriptSearchIndex ? 'search-mark is-current' : 'search-mark';
+    });
+    updateTranscriptSearchCountUI();
+    const active = transcriptSearchMarks[transcriptSearchIndex];
+    if (shouldScroll && active && typeof active.scrollIntoView === 'function') {
+        active.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+}
+
+function openTranscriptSearch() {
+    if (transcriptSearchBar) transcriptSearchBar.hidden = false;
+    if (transcriptSearchInput && typeof transcriptSearchInput.focus === 'function') {
+        transcriptSearchInput.focus();
+        if (typeof transcriptSearchInput.select === 'function') {
+            transcriptSearchInput.select();
+        }
+    }
+}
+
+function closeTranscriptSearch() {
+    if (transcriptSearchBar) transcriptSearchBar.hidden = true;
+    transcriptSearchQuery = '';
+    transcriptSearchIndex = -1;
+    transcriptSearchMarks = [];
+    if (transcriptSearchInput) transcriptSearchInput.value = '';
+    updateTranscriptSearchCountUI();
+    renderTranscription();
+}
+
+function toggleTranscriptSearch() {
+    if (transcriptSearchBar && !transcriptSearchBar.hidden) {
+        closeTranscriptSearch();
+    } else {
+        openTranscriptSearch();
+    }
+}
+
+function onTranscriptSearchInput() {
+    transcriptSearchQuery = transcriptSearchInput ? transcriptSearchInput.value.trim() : '';
+    transcriptSearchIndex = 0;
+    renderTranscription();
+    if (transcriptSearchQuery) {
+        syncTranscriptSearchHighlight(true);
+    }
+}
+
+function navigateTranscriptSearch(delta) {
+    const total = transcriptSearchMarks.length;
+    if (!total) return;
+    transcriptSearchIndex = (transcriptSearchIndex + delta + total) % total;
+    syncTranscriptSearchHighlight(true);
+}
+
+function handleTranscriptSearchKeydown(event) {
+    if (!event) return;
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        navigateTranscriptSearch(event.shiftKey ? -1 : 1);
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        closeTranscriptSearch();
+    }
+}
+
+function toggleRecordOrPauseShortcut() {
+    if (isFileTranscribing || isStopping) return;
+    if (isRunning) {
+        togglePause();
+    } else if (modelState === 'ready') {
+        startListening();
+    }
 }
 
 function copySummaryText() {

@@ -46,8 +46,9 @@ class SegmentTextRequest(BaseModel):
 
 
 class LlmSettingsPayload(BaseModel):
-    """本地 AI 纪要接口配置"""
+    """AI 网关 / 纪要接口配置"""
     base_url: str | None = None
+    api_format: str | None = None
     model: str | None = None
     api_key: str | None = None
     clear_api_key: bool = False
@@ -60,10 +61,18 @@ class SettingsUpdateRequest(BaseModel):
     llm: LlmSettingsPayload | None = None
 
 
+class SummaryModelsRequest(BaseModel):
+    """探测 AI 网关可用模型列表请求"""
+    base_url: str | None = None
+    api_format: str | None = None
+    api_key: str | None = None
+
+
 class SummaryGenerateRequest(BaseModel):
     """生成会议纪要请求"""
     session_id: int | None = None
     preset: str | None = None
     base_url: str | None = None
+    api_format: str | None = None
     model: str | None = None
     api_key: str | None = None

@@ -57,11 +57,16 @@ function loadPage() {
         },
         querySelectorAll() { return []; },
     };
+    const store = new Map();
     const context = vm.createContext({
         document,
         window: { addEventListener() {}, location: { protocol: 'http:', host: '127.0.0.1:8000' } },
         console,
-        localStorage: { setItem() {}, getItem() { return null; }, removeItem() {} },
+        localStorage: {
+            setItem(k, v) { store.set(String(k), String(v)); },
+            getItem(k) { return store.has(String(k)) ? store.get(String(k)) : null; },
+            removeItem(k) { store.delete(String(k)); },
+        },
         setTimeout() { return 1; },
         clearTimeout() {},
         clearInterval() {},
@@ -310,4 +315,111 @@ test('v0.4 hotwords, model cache list, and AI summary drawer render safely', () 
     assert.equal(elements.get('summaryOutput').textContent, '## 要点\n<script>alert(1)</script>');
     assert.equal(elements.get('summaryOutput')._innerHTML, undefined);
 });
+
+test('v0.5 dark theme toggle, in-transcript highlighted search, and model chips work safely', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
+    assert.match(html, /id="themeToggleBtn"/);
+    assert.match(html, /id="transcriptSearchBar"/);
+    assert.match(html, /id="detectLlmModelsBtn"/);
+    assert.match(html, /class="shortcuts-strip"/);
+
+    const { context, elements } = loadPage();
+    // 主题切换写入 documentElement data-theme 与 localStorage
+    const attrs = {};
+    context.document.documentElement = {
+        setAttribute(k, v) { attrs[k] = v; },
+        getAttribute(k) { return attrs[k] || 'light'; },
+    };
+    vm.runInContext(`toggleTheme();`, context);
+    assert.equal(attrs['data-theme'], 'dark');
+    assert.equal(context.localStorage.getItem('whisprrt_theme'), 'dark');
+    vm.runInContext(`toggleTheme();`, context);
+    assert.equal(attrs['data-theme'], 'light');
+
+    // 正文内安全高亮检索与导航计数
+    vm.runInContext(`
+        handleTranscription({text: '讨论 WhisprRT 架构与 <img onerror=1>', timestamp: '00:00:01', utterance: 0, segment_id: 0});
+        handleTranscription({text: '第二段再次提到 whisprrt 计划', timestamp: '00:00:05', utterance: 1, segment_id: 1});
+    `, context);
+    elements.get('transcriptSearchInput').value = 'whisprrt';
+    vm.runInContext(`onTranscriptSearchInput();`, context);
+    assert.equal(elements.get('transcriptSearchCount').textContent, '1 / 2');
+    vm.runInContext(`navigateTranscriptSearch(1);`, context);
+    assert.equal(elements.get('transcriptSearchCount').textContent, '2 / 2');
+    vm.runInContext(`closeTranscriptSearch();`, context);
+    assert.equal(elements.get('transcriptSearchBar').hidden, true);
+    assert.equal(elements.get('transcriptSearchCount').textContent, '0 / 0');
+
+    // 探测本机模型列表芯片安全渲染与点击选中
+    vm.runInContext(`renderDetectedLlmModels(['qwen2.5:7b', '<script>x</script>']);`, context);
+    const chipBox = elements.get('detectedLlmModels');
+    assert.equal(chipBox.hidden, false);
+    assert.equal(chipBox.children.length, 2);
+    assert.equal(chipBox.children[1].textContent, '<script>x</script>');
+    chipBox.children[0].onclick();
+    assert.equal(elements.get('llmModelInput').value, 'qwen2.5:7b');
+});
+
+test('AI gateway settings support anthropic-messages protocol format and quick presets', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
+    assert.match(html, /id="llmApiFormatSelect"/);
+    assert.match(html, /value="anthropic-messages"/);
+
+    const { context, elements } = loadPage();
+    vm.runInContext(`applyUserSettings({
+        llm: {
+            base_url: 'https://gateway.example.com/v1',
+            api_format: 'anthropic-messages',
+            model: 'claude-sonnet-4-5',
+            has_api_key: true,
+            preset: 'meeting'
+        }
+    });`, context);
+    assert.equal(elements.get('llmApiFormatSelect').value, 'anthropic-messages');
+    assert.equal(elements.get('llmConfigHint').textContent, 'Anthropic · claude-sonnet-4-5');
+    assert.match(elements.get('llmFormatHint').textContent, /\/v1\/messages/);
+
+    vm.runInContext(`applyLlmQuickPreset('ollama');`, context);
+    assert.equal(elements.get('llmApiFormatSelect').value, 'openai-chat');
+    assert.equal(elements.get('llmBaseUrlInput').value, 'http://127.0.0.1:11434/v1');
+
+    vm.runInContext(`applyLlmQuickPreset('anthropic');`, context);
+    assert.equal(elements.get('llmApiFormatSelect').value, 'anthropic-messages');
+    assert.equal(elements.get('llmBaseUrlInput').value, 'https://api.anthropic.com/v1');
+    assert.equal(elements.get('llmModelInput').value, 'claude-sonnet-4-5');
+});
+
+test('history drawer shows AI summary badge and new recording button resets workspace safely', async () => {
+    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
+    assert.match(html, /id="newRecordingBtn"/);
+    assert.match(html, /id="drawerNewRecordingBtn"/);
+
+    const { context, elements } = loadPage();
+    vm.runInContext(`historySessions = [{id: 7, title: '评审会', source: 'live', preview: '内容', char_count: 10, duration_seconds: 30, has_summary: true, updated_at: '2026-12-02T17:00:00'}]; renderHistoryList();`, context);
+    const topRow = elements.get('historyList').children[0].children[0].children[0];
+    const tags = topRow.children[1].children;
+    assert.equal(tags.length, 2);
+    assert.equal(tags[0].textContent, 'AI 纪要');
+    assert.equal(tags[1].textContent, '录音');
+
+    let calledClear = false;
+    context.fetch = () => {
+        calledClear = true;
+        return Promise.resolve({ json: () => Promise.resolve({ status: 'cleared' }) });
+    };
+    vm.runInContext(`
+        currentSessionId = 7;
+        currentSessionTitle = '评审会';
+        transcriptList = [{text: '旧内容', timestamp: '00:00:01', segment_id: 0}];
+        setCurrentSummary('旧纪要');
+        createNewRecording();
+    `, context);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(calledClear, true);
+    assert.equal(elements.get('transcriptTitle').textContent, '转写内容');
+    assert.equal(elements.get('summaryReadyDot').hidden, true);
+    assert.equal(elements.get('recordingTime').textContent, '00:00:00');
+});
+
+
 

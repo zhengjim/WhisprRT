@@ -2,6 +2,17 @@
 
 All notable changes to WhisprRT are documented in this file.
 
+## [0.5.0] - 2026-12-02
+
+### Added
+- **AI 会议纪要 SSE 实时流式输出与中断**：新增 `POST /summary/stream` 接口，逐 token 流式呈现纪要内容，支持中途点击「停止」取消，完成后自动落盘至 SQLite `sessions.summary`。
+- **本地 AI 模型自动探测**：新增 `GET /summary/models`（兼容 OpenAI `/v1/models` 与 Ollama `/api/tags`），在「本地 AI 接口配置」中一键探测并点选本机已安装模型。
+- **正文内实时检索与安全高亮跳转**：新增折叠式正文查找条（`Ctrl/⌘ + K`），严格基于安全 DOM 高亮全部匹配词并支持 `Enter` / `Shift+Enter` 快速定位。
+- **深色 / 浅色双主题模式**：顶部栏一键切换护眼深色模式，支持自动跟随系统主题并无闪烁持久化。
+- **全局键盘快捷键**：支持 `Space` / `Alt+R`（开始或暂停录音）、`Alt+M`（麦克风静音）、`Alt+S`（电脑音频静音）、`Alt+A`（AI 纪要）、`Alt+H`（历史记录）、`Ctrl/⌘+K`（正文查找）。
+- **CLI 离线文件转写子命令与健康检查**：新增 `whisprrt transcribe <文件> [-f txt|md|srt|json] [-o 输出路径]`、`whisprrt --version` 以及 `GET /health` 探活端点。
+- **开源社区模板**：新增 `.github/ISSUE_TEMPLATE/` 与 `.github/PULL_REQUEST_TEMPLATE.md`。
+
 ## [0.4.0] - 2026-12-02
 
 ### Added

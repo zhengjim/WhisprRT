@@ -24,12 +24,14 @@ def _asgi_request(app, method, path, query_string="", body=b"", headers=None):
             "server": ("127.0.0.1", 8000),
         }
         sent_body = False
+        disconnect_gate = asyncio.Event()
 
         async def receive():
             nonlocal sent_body
             if not sent_body:
                 sent_body = True
                 return {"type": "http.request", "body": body, "more_body": False}
+            await disconnect_gate.wait()
             return {"type": "http.disconnect"}
 
         status = None
@@ -337,6 +339,88 @@ class ApiRouteTests(unittest.TestCase):
 
             status, _, _ = _asgi_request(self.app, "DELETE", "/models/cache/not-a-model")
             self.assertEqual(status, 400)
+
+    def test_health_summary_stream_models_and_cli_transcribe(self):
+        import tempfile
+        from pathlib import Path
+        from app import main as app_main
+        from app.api.endpoints import summary as summary_endpoint
+        from app.services.settings import SettingsService
+        from app.services.storage import StorageService
+
+        status, _, body = _asgi_request(self.app, "GET", "/health")
+        self.assertEqual(status, 200)
+        health = json.loads(body)
+        self.assertEqual(health["status"], "ok")
+        self.assertEqual(health["version"], app_main.APP_VERSION)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_settings = SettingsService(Path(tmpdir) / "settings.json")
+            mem_storage = StorageService(":memory:")
+            self.addCleanup(mem_storage.close)
+            sid = mem_storage.create_session(title="流式纪要测试", source="live", model="small", language="zh")
+            mem_storage.save_segments(
+                sid,
+                [{"segment_id": 0, "timestamp": "00:00:01", "start_seconds": 1.0, "end_seconds": 3.0, "speaker": "me", "text": "周三评审上线", "utterance": 0}],
+                duration_seconds=3.0,
+            )
+
+            with patch.object(summary_endpoint, "settings_service", tmp_settings), \
+                 patch.object(summary_endpoint, "storage_service", mem_storage), \
+                 patch.object(summary_endpoint, "list_available_models", return_value=["qwen2.5:7b", "llama3.1:8b"]), \
+                 patch.object(summary_endpoint, "stream_summary", return_value=iter(["## 结论\n", "周三上线"])):
+                status, _, body = _asgi_request(self.app, "GET", "/summary/models")
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["models"], ["qwen2.5:7b", "llama3.1:8b"])
+
+                status, _, body = _asgi_request(
+                    self.app,
+                    "POST",
+                    "/summary/models",
+                    body=json.dumps({
+                        "base_url": "https://gateway.example.com",
+                        "api_format": "anthropic-messages",
+                        "api_key": "sk-ant-unsaved",
+                    }).encode("utf-8"),
+                    headers={"content-type": "application/json"},
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(json.loads(body)["api_format"], "anthropic-messages")
+
+                status, headers, body = _asgi_request(
+                    self.app,
+                    "POST",
+                    "/summary/stream",
+                    body=json.dumps({
+                        "session_id": sid,
+                        "preset": "meeting",
+                        "api_format": "anthropic-messages",
+                    }).encode("utf-8"),
+                    headers={"content-type": "application/json"},
+                )
+                self.assertEqual(status, 200)
+                self.assertIn("text/event-stream", headers.get("content-type", ""))
+                text = body.decode("utf-8")
+                self.assertIn("event: delta", text)
+                self.assertIn("event: done", text)
+                self.assertIn("anthropic-messages", text)
+                self.assertEqual(mem_storage.get_session(sid)["summary"], "## 结论\n周三上线")
+
+            # CLI 离线文件转写子命令测试
+            sample_audio = Path(tmpdir) / "demo.wav"
+            sample_audio.write_bytes(b"RIFFfakewav")
+            out_srt = Path(tmpdir) / "demo.srt"
+
+            with patch.object(app_main.whisper_service, "load_model"), \
+                 patch.object(app_main.transcription_service, "transcribe_audio_file", return_value={"status": "success", "segments": 1, "session_id": None}), \
+                 patch.object(app_main.transcription_service, "export_transcript", return_value=("1\n00:00:00,000 --> 00:00:02,000\n你好\n", "text/plain", "demo.srt")):
+                app_main.cli(["transcribe", str(sample_audio), "-f", "srt", "-o", str(out_srt)])
+                self.assertTrue(out_srt.is_file())
+                self.assertIn("你好", out_srt.read_text(encoding="utf-8"))
+
+            with self.assertRaises(SystemExit) as exit_ctx:
+                app_main.cli(["transcribe", str(Path(tmpdir) / "missing.mp3")])
+            self.assertEqual(exit_ctx.exception.code, 1)
 
 
 if __name__ == "__main__":

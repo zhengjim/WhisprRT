@@ -14,7 +14,9 @@ WhisprRT runs Whisper locally on your machine (Apple Silicon via MLX, Windows/Li
 - **Dual Audio Sources & Automatic Speaker Tagging**: Capture both your microphone and computer audio (via BlackHole / VB-CABLE) with energy-based `[我]` / `[对方]` speaker labels, real-time level meters, hot device refresh, and automatic non-16kHz resampling.
 - **Offline Audio/Video File Transcription**: Drag-and-drop or import `.mp3`, `.wav`, `.m4a`, `.mp4`, `.flac`, `.ogg`, `.webm`, etc. with real-time progress reporting.
 - **Custom Hotwords & Persistent Preferences**: Supply domain terms or names to guide Whisper recognition. Model, language, hotwords, and local AI settings persist in `~/.whisprrt/settings.json` (`0600` permissions).
-- **Local AI Meeting Summaries**: Built-in templates (*Meeting Notes*, *Key Takeaways*, *Text Polish*) powered by zero-dependency OpenAI-compatible HTTP calls to local **Ollama**, **LM Studio**, or custom endpoints, saved directly alongside each session.
+- **Local AI Meeting Summaries (Streaming)**: Built-in templates (*Meeting Notes*, *Key Takeaways*, *Text Polish*) with zero-dependency SSE streaming and one-click model discovery for local **Ollama**, **LM Studio**, or any OpenAI-compatible endpoint.
+- **In-Transcript Search, Dark Mode & Shortcuts**: Instant `Ctrl/⌘ + K` highlighted search & jump, light/dark theme toggle, and keyboard shortcuts (`Space`, `Alt+M`, `Alt+S`, `Alt+A`, `Alt+H`).
+- **CLI Offline File Transcription & Health Check**: Run `whisprrt transcribe meeting.mp4 -f srt -o meeting.srt` directly from the terminal, plus `GET /health` for monitoring.
 - **Local SQLite Archive, Inline Editing & Multi-format Export**: Automatic session archival in `~/.whisprrt/whisprrt.db` with full-text search, renaming, click-to-edit typo correction, and in-memory export to **TXT / Markdown / SRT / JSON**.
 - **Background Model Warmup & Cache Manager**: Open the UI immediately while weights warm up in the background, inspect per-model disk usage, and clean unused local caches safely.
 - **Multilingual Hallucination Suppression**: Combines VAD, overlapping sliding windows, and Chinese/English hallucination & runaway repetition filtering.
@@ -40,6 +42,9 @@ The app starts on `http://127.0.0.1:8000` by default (loopback-only for privacy)
 
 ```bash
 uv run whisprrt --port 8000 --model small --hf-mirror https://hf-mirror.com --open
+
+# Offline CLI transcription for local audio/video files (txt / md / srt / json)
+uv run whisprrt transcribe meeting.mp4 --model small -f srt -o meeting.srt
 ```
 
 To bind on a LAN interface explicitly, pass `--host 0.0.0.0` (or set `WHISPRRT_HOST` / `WHISPRRT_PORT`).

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "whisprrt"
-version = "0.4.0"
+version = "0.5.0"
 description = "Local real-time voice-to-text transcription powered by Whisper"
 readme = "README.md"
 license = { file = "LICENSE" }

@@ -18,6 +18,7 @@ DEFAULT_SETTINGS = {
     "hotwords": "",
     "llm": {
         "base_url": "http://127.0.0.1:11434/v1",
+        "api_format": "openai-chat",
         "model": "qwen2.5:7b",
         "api_key": "",
         "preset": "meeting",
@@ -25,6 +26,7 @@ DEFAULT_SETTINGS = {
 }
 
 SUMMARY_PRESETS = ("meeting", "brief", "polish")
+LLM_API_FORMATS = ("openai-chat", "anthropic-messages")
 
 
 def _default_settings_path():
@@ -101,6 +103,8 @@ class SettingsService:
                         pass
                 if isinstance(llm.get("model"), str) and llm["model"].strip():
                     self._data["llm"]["model"] = llm["model"].strip()[:120]
+                if llm.get("api_format") in LLM_API_FORMATS:
+                    self._data["llm"]["api_format"] = llm["api_format"]
                 if isinstance(llm.get("api_key"), str):
                     self._data["llm"]["api_key"] = llm["api_key"].strip()
                 if llm.get("preset") in SUMMARY_PRESETS:
@@ -154,6 +158,10 @@ class SettingsService:
                     if not valid_url:
                         raise ValueError("接口地址不能为空")
                     self._data["llm"]["base_url"] = valid_url
+                if "api_format" in llm and llm["api_format"] is not None:
+                    if llm["api_format"] not in LLM_API_FORMATS:
+                        raise ValueError(f"不支持的接口协议格式: {llm['api_format']}")
+                    self._data["llm"]["api_format"] = llm["api_format"]
                 if "model" in llm and llm["model"] is not None:
                     clean_model = str(llm["model"]).strip()
                     if not clean_model:

@@ -7,6 +7,17 @@
     <title>WhisprRT · 本地实时转写</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="shortcut icon" href="/static/favicon.svg">
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('whisprrt_theme');
+                if (t !== 'dark' && t !== 'light') {
+                    t = (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+                }
+                document.documentElement.setAttribute('data-theme', t);
+            } catch (e) {}
+        })();
+    </script>
     <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -19,9 +30,17 @@
                 <span class="brand-caption">本地语音工作台</span>
             </a>
             <div class="topbar-meta">
+                <button id="themeToggleBtn" class="topbar-button topbar-icon-only" type="button" onclick="toggleTheme()" title="切换深色 / 浅色外观" aria-label="切换深色或浅色外观">
+                    <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M4.93 4.93l1.41 1.41"/><path d="M17.66 17.66l1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="M6.34 17.66l-1.41 1.41"/><path d="M19.07 4.93l-1.41 1.41"/></svg>
+                    <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+                </button>
                 <button id="helpModalBtn" class="topbar-button" type="button" onclick="openHelpModal()" aria-label="打开使用指南">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.7"/><circle cx="12" cy="17.2" r=".7" fill="currentColor" stroke="none"/></svg>
                     <span>使用指南</span>
+                </button>
+                <button id="newRecordingBtn" class="topbar-button topbar-button-accent" type="button" onclick="createNewRecording()" title="切换到空白画布开启新录音（已保存的历史记录不受影响）" aria-label="新建录音">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                    <span>新建录音</span>
                 </button>
                 <button id="historyToggleBtn" class="topbar-button" type="button" onclick="openHistoryDrawer()" aria-label="打开历史记录">
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
@@ -44,13 +63,19 @@
                 <div class="panel-kicker">LOCAL ARCHIVE</div>
                 <h2>历史记录</h2>
             </div>
-            <button class="icon-button" type="button" onclick="closeHistoryDrawer()" aria-label="关闭历史记录">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6l-12 12"/></svg>
-            </button>
+            <div class="drawer-header-actions">
+                <button id="drawerNewRecordingBtn" class="mini-action mini-action-accent" type="button" onclick="createNewRecording()" title="新建空白录音">
+                    <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                    <span>新建录音</span>
+                </button>
+                <button class="icon-button" type="button" onclick="closeHistoryDrawer()" aria-label="关闭历史记录">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6l-12 12"/></svg>
+                </button>
+            </div>
         </div>
         <div class="drawer-search">
             <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-            <input id="historySearchInput" type="search" placeholder="搜索记录标题或转写内容..." oninput="onHistorySearchInput()">
+            <input id="historySearchInput" type="search" placeholder="搜索标题、转写内容或 AI 纪要..." oninput="onHistorySearchInput()">
         </div>
         <div id="historyList" class="history-list">
             <div class="history-empty">暂无保存的转写记录</div>
@@ -61,7 +86,7 @@
     <aside id="summaryDrawer" class="history-drawer summary-drawer" aria-label="AI 会议纪要" hidden>
         <div class="drawer-header">
             <div>
-                <div class="panel-kicker">LOCAL AI SUMMARY</div>
+                <div class="panel-kicker">AI SUMMARY</div>
                 <h2>AI 会议纪要</h2>
             </div>
             <button class="icon-button" type="button" onclick="closeSummaryDrawer()" aria-label="关闭 AI 纪要">
@@ -74,14 +99,17 @@
                 <button type="button" class="summary-preset-btn" data-preset="brief" onclick="selectSummaryPreset('brief')">要点速览</button>
                 <button type="button" class="summary-preset-btn" data-preset="polish" onclick="selectSummaryPreset('polish')">口语润色</button>
             </div>
-            <button id="generateSummaryBtn" class="button button-primary summary-generate-btn" type="button" onclick="generateMeetingSummary()">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/></svg>
-                <span id="generateSummaryText">生成纪要</span>
-            </button>
+            <div class="summary-generate-actions">
+                <button id="stopSummaryBtn" class="button button-outline summary-stop-btn" type="button" onclick="abortMeetingSummary()" hidden>停止</button>
+                <button id="generateSummaryBtn" class="button button-primary summary-generate-btn" type="button" onclick="generateMeetingSummary()">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/></svg>
+                    <span id="generateSummaryText">生成纪要</span>
+                </button>
+            </div>
         </div>
         <div class="summary-body">
             <div id="summaryEmpty" class="summary-empty">
-                <p>调用本机 <strong>Ollama / LM Studio</strong> 或任意 OpenAI 兼容接口，将当前转写一键整理为结构化纪要，内容自动随会话保存在本机。</p>
+                <p>支持本地 <strong>Ollama / LM Studio</strong> 或任意 <strong>OpenAI / Anthropic</strong> 兼容 AI 网关，将当前转写一键整理为结构化纪要并自动保存。</p>
             </div>
             <div id="summaryOutputWrap" class="summary-output-wrap" hidden>
                 <div class="summary-output-actions">
@@ -96,13 +124,26 @@
         </div>
         <details id="llmConfigDetails" class="llm-config-details">
             <summary>
-                <span>本地 AI 接口配置</span>
-                <span id="llmConfigHint" class="cache-summary-hint">Ollama</span>
+                <span>AI 网关 / 接口配置</span>
+                <span id="llmConfigHint" class="cache-summary-hint">OpenAI · qwen2.5:7b</span>
             </summary>
             <div class="llm-config-body">
                 <div class="llm-quick-row">
-                    <button type="button" class="mini-action" onclick="applyLlmQuickPreset('ollama')">填入 Ollama</button>
-                    <button type="button" class="mini-action" onclick="applyLlmQuickPreset('lmstudio')">填入 LM Studio</button>
+                    <button type="button" class="mini-action" onclick="applyLlmQuickPreset('ollama')">Ollama</button>
+                    <button type="button" class="mini-action" onclick="applyLlmQuickPreset('lmstudio')">LM Studio</button>
+                    <button type="button" class="mini-action" onclick="applyLlmQuickPreset('anthropic')">Anthropic</button>
+                    <button id="detectLlmModelsBtn" type="button" class="mini-action" onclick="detectLocalLlmModels()">探测模型</button>
+                </div>
+                <div id="detectedLlmModels" class="detected-models-row" hidden></div>
+                <div class="field">
+                    <label for="llmApiFormatSelect">接口协议格式</label>
+                    <div class="select-wrap">
+                        <select id="llmApiFormatSelect" onchange="onLlmApiFormatChange()">
+                            <option value="openai-chat" selected>OpenAI 兼容 (chat/completions)</option>
+                            <option value="anthropic-messages">Anthropic 兼容 (messages)</option>
+                        </select>
+                    </div>
+                    <div id="llmFormatHint" class="llm-format-hint">请求 POST /chat/completions · Authorization Bearer</div>
                 </div>
                 <div class="field">
                     <label for="llmBaseUrlInput">接口地址 (Base URL)</label>
@@ -114,7 +155,7 @@
                 </div>
                 <div class="field">
                     <div class="field-header">
-                        <label for="llmApiKeyInput">API Key（本地模型留空）</label>
+                        <label for="llmApiKeyInput">API Key（本地模型可留空）</label>
                         <button id="clearApiKeyBtn" class="mini-action mini-action-danger" type="button" onclick="clearLlmApiKey()" hidden>清除已保存 Key</button>
                     </div>
                     <input id="llmApiKeyInput" class="text-input" type="password" autocomplete="off" placeholder="留空则无需密钥">
@@ -166,7 +207,11 @@
                             <input type="radio" name="displayMode" id="transcriptMode" value="transcript">
                             <label for="transcriptMode">连续</label>
                         </div>
-                        <button id="summaryBtn" class="icon-button" type="button" onclick="openSummaryDrawer()" title="AI 会议纪要（本地 Ollama / OpenAI 兼容）" aria-label="打开 AI 会议纪要">
+                        <button id="searchToggleBtn" class="icon-button" type="button" onclick="toggleTranscriptSearch()" title="在当前转写中搜索（Ctrl/⌘ + K）" aria-label="搜索转写文字">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                            <span>查找</span>
+                        </button>
+                        <button id="summaryBtn" class="icon-button" type="button" onclick="openSummaryDrawer()" title="AI 会议纪要（OpenAI / Anthropic 兼容网关）" aria-label="打开 AI 会议纪要">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/><path d="M19 15l.7 2L22 17.7l-2.3.7L19 20.5l-.7-2.1L16 17.7l2.3-.7L19 15z"/></svg>
                             <span>AI 纪要</span>
                             <span id="summaryReadyDot" class="summary-dot" hidden></span>
@@ -185,6 +230,14 @@
                         <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
                         <span id="recordingTime">00:00:00</span>
                     </div>
+                </div>
+                <div id="transcriptSearchBar" class="transcript-search-bar" hidden>
+                    <svg class="icon icon-xs" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                    <input id="transcriptSearchInput" class="transcript-search-input" type="search" placeholder="输入关键词查找当前转写内容..." oninput="onTranscriptSearchInput()" onkeydown="handleTranscriptSearchKeydown(event)">
+                    <span id="transcriptSearchCount" class="search-count">0 / 0</span>
+                    <button type="button" class="mini-action" onclick="navigateTranscriptSearch(-1)" aria-label="上一个匹配" title="上一个（Shift+Enter）">↑</button>
+                    <button type="button" class="mini-action" onclick="navigateTranscriptSearch(1)" aria-label="下一个匹配" title="下一个（Enter）">↓</button>
+                    <button type="button" class="mini-action" onclick="closeTranscriptSearch()" aria-label="关闭查找">×</button>
                 </div>
                 <div id="fileProgressBar" class="file-progress" hidden>
                     <div class="file-progress-meta">
@@ -476,8 +529,19 @@
                 <div class="help-tip-badge">06</div>
                 <div>
                     <strong>本地 AI 一键生成纪要</strong>
-                    <p>点击顶部「AI 纪要」可对接本机 Ollama、LM Studio 或 OpenAI 兼容接口，一键提炼会议纪要、待办与口语润色。</p>
+                    <p>点击顶部「AI 纪要」可对接本地 Ollama、LM Studio 或任意 OpenAI / Anthropic 兼容 AI 网关，支持模型探测与实时流式输出。</p>
                 </div>
+            </div>
+        </div>
+        <div class="shortcuts-strip" aria-label="键盘快捷键">
+            <span class="shortcuts-title">常用快捷键</span>
+            <div class="shortcuts-list">
+                <span><kbd>Space</kbd> / <kbd>Alt+R</kbd> 开始或暂停</span>
+                <span><kbd>Alt+M</kbd> 麦静音</span>
+                <span><kbd>Alt+S</kbd> 电脑静音</span>
+                <span><kbd>Ctrl/⌘+K</kbd> 正文查找</span>
+                <span><kbd>Alt+A</kbd> AI 纪要</span>
+                <span><kbd>Alt+H</kbd> 历史记录</span>
             </div>
         </div>
         <div class="modal-actions">
