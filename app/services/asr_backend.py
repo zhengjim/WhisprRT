@@ -1,7 +1,9 @@
 """Platform-specific Whisper inference behind one streaming interface."""
 
 import ctypes
+import os
 import platform
+import shutil
 import threading
 from pathlib import Path
 
@@ -9,6 +11,52 @@ import numpy as np
 
 from app.config import ANTI_HALLUCINATION_CONFIG, DEFAULT_MODEL, MLX_REPOS, SAMPLE_RATE
 from app.core.logging import logger
+
+FASTER_REPOS = {
+    "tiny": "Systran/faster-whisper-tiny",
+    "base": "Systran/faster-whisper-base",
+    "small": "Systran/faster-whisper-small",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+}
+
+
+def _format_bytes(size_bytes):
+    value = float(max(0, size_bytes))
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.2f} {unit}" if unit in ("MB", "GB") else f"{int(round(value))} {unit}"
+        value /= 1024.0
+    return f"{size_bytes} B"
+
+
+def _hf_repo_cache_dir(repo_id):
+    """定位 Hugging Face Hub 缓存中指定 repo 的根目录（models--org--name）。"""
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    cache_root = Path(os.getenv("HF_HUB_CACHE") or HF_HUB_CACHE)
+    folder_name = "models--" + repo_id.replace("/", "--")
+    return cache_root / folder_name
+
+
+def _dir_real_size(path):
+    """统计目录占用字节数（遵循符号链接但按真实 inode 去重，避免重复计费）。"""
+    total = 0
+    seen_inodes = set()
+    if not path.exists():
+        return 0
+    for item in path.rglob("*"):
+        try:
+            if not item.is_file():
+                continue
+            stat = item.stat()
+            inode_key = (stat.st_dev, stat.st_ino)
+            if inode_key in seen_inodes:
+                continue
+            seen_inodes.add(inode_key)
+            total += stat.st_size
+        except OSError:
+            continue
+    return total
 
 
 class ModelDownloadError(RuntimeError):
@@ -192,8 +240,9 @@ class WhisperService:
                 self.status = "ready" if had_ready_model else "error"
                 raise
 
-    def _transcribe_faster(self, model, audio, language):
+    def _transcribe_faster(self, model, audio, language, initial_prompt=None):
         config = ANTI_HALLUCINATION_CONFIG
+        prompt = initial_prompt if initial_prompt else config["initial_prompt"]
         return model.transcribe(
             audio, language=None if language in ("auto", "", None) else language,
             beam_size=1, best_of=1, temperature=config["temperature"],
@@ -201,7 +250,7 @@ class WhisperService:
             condition_on_previous_text=config["condition_on_previous_text"],
             compression_ratio_threshold=config["compression_ratio_threshold"],
             log_prob_threshold=config["log_prob_threshold"],
-            initial_prompt=config["initial_prompt"], word_timestamps=True,
+            initial_prompt=prompt, word_timestamps=True,
             vad_filter=False, max_new_tokens=128,
         )
 
@@ -213,17 +262,73 @@ class WhisperService:
              for word in (seg.words or [])],
         ) for seg in segments]
 
-    def transcribe(self, audio_samples, language):
+    def _repo_for_model(self, model_name):
+        if self.backend == "mlx":
+            return MLX_REPOS.get(model_name)
+        return FASTER_REPOS.get(model_name)
+
+    def list_model_cache(self):
+        """扫描当前后端各可选模型的本地缓存状态与磁盘占用。"""
+        items = []
+        repos = MLX_REPOS if self.backend == "mlx" else FASTER_REPOS
+        for name in repos:
+            repo_id = self._repo_for_model(name)
+            cached = False
+            size_bytes = 0
+            if repo_id:
+                try:
+                    cache_dir = _hf_repo_cache_dir(repo_id)
+                    if cache_dir.exists():
+                        size_bytes = _dir_real_size(cache_dir)
+                    cached = size_bytes > 0 or bool(
+                        _cached_mlx_path(repo_id) if self.backend == "mlx" else _cached_faster_path(name)
+                    )
+                except Exception as exc:
+                    logger.debug("扫描模型缓存 %s 失败: %s", name, exc)
+            items.append({
+                "model": name,
+                "repo_id": repo_id or name,
+                "cached": cached,
+                "size_bytes": size_bytes,
+                "size_human": _format_bytes(size_bytes) if size_bytes > 0 else "未下载",
+                "active": name == self.model_name and self.is_ready,
+                "loading": name == self.loading_model and self.status == "loading",
+            })
+        return items
+
+    def delete_model_cache(self, model_name):
+        """安全删除指定未使用模型的本地缓存目录。"""
+        repos = MLX_REPOS if self.backend == "mlx" else FASTER_REPOS
+        if model_name not in repos:
+            raise ValueError(f"不支持的模型: {model_name}")
+        with self._load_lock:
+            if model_name == self.model_name and self.is_ready:
+                raise RuntimeError("该模型正在使用中，请先切换到其他模型后再清理缓存")
+            if model_name == self.loading_model and self.status == "loading":
+                raise RuntimeError("该模型正在加载中，无法清理缓存")
+            repo_id = self._repo_for_model(model_name)
+            if not repo_id:
+                return {"deleted": False, "freed_bytes": 0, "freed_human": "0 B"}
+            cache_dir = _hf_repo_cache_dir(repo_id)
+            if not cache_dir.exists():
+                return {"deleted": False, "freed_bytes": 0, "freed_human": "0 B"}
+            freed = _dir_real_size(cache_dir)
+            shutil.rmtree(cache_dir)
+            logger.info("已清理本地模型缓存: %s (%s)", model_name, _format_bytes(freed))
+            return {"deleted": True, "freed_bytes": freed, "freed_human": _format_bytes(freed)}
+
+    def transcribe(self, audio_samples, language, hotwords=None):
         if not self.is_ready:
             raise RuntimeError("模型尚未加载完成，请稍后再试。")
         audio = np.ascontiguousarray(audio_samples, dtype=np.float32)
+        prompt = (hotwords or "").strip() or None
         if self.backend == "mlx":
-            result = self._run_mlx(audio, language, self.repo_id)
+            result = self._run_mlx(audio, language, self.repo_id, initial_prompt=prompt)
             return [Segment(seg.get("text", ""), float(seg.get("avg_logprob", -1.0)),
                             float(seg.get("start", 0.0)), float(seg.get("end", 0.0)),
                             seg.get("words", [])) for seg in result.get("segments", [])], result
         try:
-            segments, info = self._transcribe_faster(self.model, audio, language)
+            segments, info = self._transcribe_faster(self.model, audio, language, initial_prompt=prompt)
             return self._normalise_faster(segments), info
         except (RuntimeError, OSError) as exc:
             if self.device != "cuda" or not any(
@@ -233,19 +338,20 @@ class WhisperService:
             logger.warning("CUDA 推理失败，切换到 CPU 并重试: %s", exc)
             model = self._load_faster(self.model_name, "cpu")
             self.model, self.device = model, "cpu"
-            segments, info = self._transcribe_faster(model, audio, language)
+            segments, info = self._transcribe_faster(model, audio, language, initial_prompt=prompt)
             return self._normalise_faster(segments), info
 
     @staticmethod
-    def _run_mlx(audio, language, repo_id):
+    def _run_mlx(audio, language, repo_id, initial_prompt=None):
         import mlx_whisper
         config = ANTI_HALLUCINATION_CONFIG
+        prompt = initial_prompt if initial_prompt else config["initial_prompt"]
         return mlx_whisper.transcribe(
             np.ascontiguousarray(audio, dtype=np.float32), path_or_hf_repo=repo_id,
             language=None if language in ("auto", "", None) else language,
             temperature=config["temperature"], no_speech_threshold=config["no_speech_threshold"],
             condition_on_previous_text=config["condition_on_previous_text"],
             compression_ratio_threshold=config["compression_ratio_threshold"],
-            logprob_threshold=config["log_prob_threshold"], initial_prompt=config["initial_prompt"],
+            logprob_threshold=config["log_prob_threshold"], initial_prompt=prompt,
             word_timestamps=True, verbose=None, fp16=True, sample_len=128,
         )

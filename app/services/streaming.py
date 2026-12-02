@@ -15,39 +15,54 @@ class Word:
     aligned: bool = True
 
 
-# Whisper sometimes repeats this complete subtitle on silence/noise. Match the
-# distinctive whole phrase, not common words such as “点赞” or “订阅”.
-KNOWN_HALLUCINATIONS = ("请不吝点赞订阅转发打赏支持明镜与点点栏目",)
+# Whisper sometimes repeats these complete subtitles on silence/noise. Match
+# distinctive whole phrases (normalized without spaces/punctuation, lowercased),
+# not common short words such as “点赞” or “thank you”.
+KNOWN_HALLUCINATIONS = (
+    "请不吝点赞订阅转发打赏支持明镜与点点栏目",
+    "thankyouforwatching",
+    "thanksforwatching",
+    "thanksforwatchingeveryone",
+    "pleasesubscribetomychannel",
+    "subtitlesbytheamaraorgcommunity",
+)
 
 
 def suppress_hallucinations(words, final=False):
-    """Remove a known phrase across model word boundaries and punctuation.
+    """Remove known subtitle hallucinations and runaway loops across word boundaries.
 
-    A prefix is withheld only while it could still become the full phrase;
-    unfinished or different real speech is returned when the utterance ends.
+    A prefix is withheld only while it could still become a full hallucination
+    phrase; unfinished or different real speech is returned when the utterance ends.
     """
     raw = "".join(word.text for word in words)
     indices = [i for i, char in enumerate(raw) if char.isalnum()]
     normal = "".join(raw[i] for i in indices)
+    normal_lower = normal.casefold()
     hidden = set()
     for phrase in KNOWN_HALLUCINATIONS:
+        phrase_lower = phrase.casefold()
         start = 0
         while True:
-            at = normal.find(phrase, start)
+            at = normal_lower.find(phrase_lower, start)
             if at < 0:
                 break
-            hidden.update(range(indices[at], indices[at + len(phrase) - 1] + 1))
-            start = at + len(phrase)
+            hidden.update(range(indices[at], indices[at + len(phrase_lower) - 1] + 1))
+            end = indices[at + len(phrase_lower) - 1] + 1
+            while end < len(raw) and raw[end] in '.!?,，。！？ ':
+                hidden.add(end)
+                end += 1
+            start = at + len(phrase_lower)
         if not final:
             # Do not flash the beginning of a known hallucination while the
             # model is still generating it. Restore it if the text diverges.
-            for length in range(min(len(phrase) - 1, len(normal)), 2, -1):
-                if normal.endswith(phrase[:length]):
+            min_prefix = 6 if phrase_lower.isascii() else 3
+            for length in range(min(len(phrase_lower) - 1, len(normal_lower)), min_prefix - 1, -1):
+                if normal_lower.endswith(phrase_lower[:length]):
                     hidden.update(range(indices[-length], len(raw)))
                     break
-    # Whisper can loop on a single Chinese character for hundreds of tokens.
-    # Keep ordinary repetitions (e.g. “对对” or laughter), but suppress extreme
-    # runs while retaining unrelated speech before and after them.
+    # Whisper can loop on a single Chinese character or English word for many
+    # tokens. Keep ordinary repetitions (e.g. “对对” or “yes yes”), but suppress
+    # extreme runs while retaining unrelated speech before and after them.
     for match in re.finditer(r'([\u3400-\u9fff])\1{7,}', normal):
         hidden.update(range(indices[match.start()], indices[match.end() - 1] + 1))
     for match in re.finditer(r'([\u3400-\u9fff]{2,8}?)\1{4,}', normal):
@@ -56,6 +71,8 @@ def suppress_hallucinations(words, final=False):
         while end < len(raw) and raw[end] in '，,、 ':
             hidden.add(end)
             end += 1
+    for match in re.finditer(r'(?i)\b([a-z]{1,16})(?:[\s,.-]+\1){5,}\b', raw):
+        hidden.update(range(match.start(), match.end()))
     if not final:
         pending = re.search(r'([\u3400-\u9fff])\1{2,}$', normal)
         if pending:

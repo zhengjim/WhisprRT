@@ -284,3 +284,30 @@ test('showToast deduplicates repeated messages cleanly', () => {
     assert.equal(toastContainer.children.length, 1);
 });
 
+test('v0.4 hotwords, model cache list, and AI summary drawer render safely', () => {
+    const html = fs.readFileSync(path.join(__dirname, '../templates/index.html'), 'utf8');
+    assert.match(html, /id="hotwordsInput"/);
+    assert.match(html, /id="modelCacheDetails"/);
+    assert.match(html, /id="summaryDrawer"/);
+
+    const { context, elements } = loadPage();
+    vm.runInContext(`applyUserSettings({hotwords: 'WhisprRT, Ollama', llm: {base_url: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', has_api_key: true, preset: 'brief'}});`, context);
+    assert.equal(elements.get('hotwordsInput').value, 'WhisprRT, Ollama');
+    assert.equal(elements.get('llmBaseUrlInput').value, 'http://127.0.0.1:11434/v1');
+    assert.equal(elements.get('clearApiKeyBtn').hidden, false);
+
+    vm.runInContext(`renderModelCacheList([{model: 'small', cached: true, active: true, size_bytes: 1024, size_human: '1.0 KB'}, {model: 'tiny', cached: true, active: false, size_bytes: 2048, size_human: '2.0 KB'}]);`, context);
+    assert.equal(elements.get('modelCacheList').children.length, 2);
+    assert.equal(elements.get('modelCacheTotal').textContent, '已占 3.0 KB');
+    // 活跃模型不渲染清理按钮，非活跃已缓存模型渲染清理按钮
+    assert.equal(elements.get('modelCacheList').children[0].children.length, 1);
+    assert.equal(elements.get('modelCacheList').children[1].children.length, 2);
+
+    vm.runInContext(`setCurrentSummary('## 要点\\n<script>alert(1)</script>');`, context);
+    assert.equal(elements.get('summaryReadyDot').hidden, false);
+    assert.equal(elements.get('summaryEmpty').hidden, true);
+    assert.equal(elements.get('summaryOutputWrap').hidden, false);
+    assert.equal(elements.get('summaryOutput').textContent, '## 要点\n<script>alert(1)</script>');
+    assert.equal(elements.get('summaryOutput')._innerHTML, undefined);
+});
+

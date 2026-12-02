@@ -272,6 +272,72 @@ class ApiRouteTests(unittest.TestCase):
         self.assertIn("image/svg+xml", headers.get("content-type", ""))
         self.assertIn(b"<svg", body)
 
+    def test_settings_summary_and_model_cache_routes(self):
+        import tempfile
+        from pathlib import Path
+        from app.api.endpoints import summary as summary_endpoint
+        from app.services.settings import SettingsService
+        from app.services.storage import StorageService
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_settings = SettingsService(Path(tmpdir) / "settings.json")
+            mem_storage = StorageService(":memory:")
+            self.addCleanup(mem_storage.close)
+            sid = mem_storage.create_session(title="评审会", source="live", model="small", language="zh")
+            mem_storage.save_segments(
+                sid,
+                [{"segment_id": 0, "timestamp": "00:00:02", "start_seconds": 2.0, "end_seconds": 4.0, "speaker": "me", "text": "下周发布新版本", "utterance": 0}],
+                duration_seconds=4.0,
+            )
+
+            with patch.object(summary_endpoint, "settings_service", tmp_settings), \
+                 patch.object(summary_endpoint, "storage_service", mem_storage), \
+                 patch.object(summary_endpoint, "generate_summary", return_value="## 会议主题\n新版本发布"):
+                status, _, body = _asgi_request(
+                    self.app,
+                    "POST",
+                    "/settings",
+                    body=json.dumps({
+                        "hotwords": "WhisprRT, Ollama",
+                        "llm": {"base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b", "api_key": "secret"},
+                    }).encode("utf-8"),
+                    headers={"content-type": "application/json"},
+                )
+                self.assertEqual(status, 200)
+                saved = json.loads(body)["settings"]
+                self.assertEqual(saved["hotwords"], "WhisprRT，Ollama")
+                self.assertTrue(saved["llm"]["has_api_key"])
+                self.assertNotIn("api_key", saved["llm"])
+
+                # 非法协议应拒绝并返回 400
+                status, _, _ = _asgi_request(
+                    self.app,
+                    "POST",
+                    "/settings",
+                    body=json.dumps({"llm": {"base_url": "file:///etc/passwd"}}).encode("utf-8"),
+                    headers={"content-type": "application/json"},
+                )
+                self.assertEqual(status, 400)
+
+                status, _, body = _asgi_request(
+                    self.app,
+                    "POST",
+                    "/summary/generate",
+                    body=json.dumps({"session_id": sid, "preset": "meeting"}).encode("utf-8"),
+                    headers={"content-type": "application/json"},
+                )
+                self.assertEqual(status, 200)
+                parsed = json.loads(body)
+                self.assertEqual(parsed["summary"], "## 会议主题\n新版本发布")
+                self.assertEqual(mem_storage.get_session(sid)["summary"], "## 会议主题\n新版本发布")
+
+            status, _, body = _asgi_request(self.app, "GET", "/models/cache")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["status"], "success")
+
+            status, _, _ = _asgi_request(self.app, "DELETE", "/models/cache/not-a-model")
+            self.assertEqual(status, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

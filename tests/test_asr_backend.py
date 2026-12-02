@@ -1,5 +1,6 @@
 import importlib.util
 import logging
+import os
 import sys
 import tempfile
 import types
@@ -21,6 +22,7 @@ class BackendTests(unittest.TestCase):
         self.modules["app.core.logging"].logger = logging.getLogger("test-backend")
         config = self.modules["app.config"]
         config.DEFAULT_MODEL = "large-v3-turbo"
+        config.AVAILABLE_MODELS = ["tiny", "base", "small", "large-v3-turbo"]
         config.SAMPLE_RATE = 16000
         config.MLX_REPOS = {"large-v3-turbo": "mlx-community/whisper-large-v3-turbo", "small": "mlx-small"}
         config.ANTI_HALLUCINATION_CONFIG = {
@@ -219,6 +221,59 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(service.status, "error")
         self.assertFalse(service.is_ready)
         self.assertIn("boom", service.load_error)
+
+    def test_hotwords_passed_as_initial_prompt_to_backends(self):
+        captured = {}
+        service = self.backend.WhisperService(system="Windows", machine="AMD64")
+        orig_transcribe = service.model.transcribe
+
+        def spy_transcribe(audio, **kwargs):
+            captured["faster_kwargs"] = kwargs
+            return orig_transcribe(audio, **kwargs)
+
+        service.model.transcribe = spy_transcribe
+        service.transcribe(np.zeros(100), "zh", hotwords="WhisprRT, Kubernetes")
+        self.assertEqual(captured["faster_kwargs"]["initial_prompt"], "WhisprRT, Kubernetes")
+
+        mlx_calls = []
+        self.modules["mlx_whisper"].transcribe = lambda audio, **kw: mlx_calls.append(kw) or {"segments": []}
+        with patch.object(self.backend, "_cached_mlx_path", return_value=None), \
+             patch("huggingface_hub.snapshot_download", return_value="downloaded/mlx"):
+            mlx_service = self.backend.WhisperService(system="Darwin", machine="arm64")
+        mlx_service.transcribe(np.zeros(100), "zh", hotwords="WhisprRT, MLX")
+        self.assertEqual(mlx_calls[-1]["initial_prompt"], "WhisprRT, MLX")
+
+    def test_model_cache_list_and_safe_deletion(self):
+        service = self.backend.WhisperService(system="Windows", machine="AMD64", preload=False)
+        service.model_name = "small"
+        service.status = "ready"
+        service.model = object()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tiny_dir = Path(tmpdir) / "models--Systran--faster-whisper-tiny"
+            tiny_dir.mkdir(parents=True)
+            (tiny_dir / "model.bin").write_bytes(b"x" * 2048)
+
+            small_dir = Path(tmpdir) / "models--Systran--faster-whisper-small"
+            small_dir.mkdir(parents=True)
+            (small_dir / "model.bin").write_bytes(b"y" * 4096)
+
+            with patch.dict(os.environ, {"HF_HUB_CACHE": tmpdir}):
+                items = {item["model"]: item for item in service.list_model_cache()}
+                self.assertTrue(items["tiny"]["cached"])
+                self.assertEqual(items["tiny"]["size_bytes"], 2048)
+                self.assertFalse(items["tiny"]["active"])
+                self.assertTrue(items["small"]["active"])
+                self.assertFalse(items["base"]["cached"])
+
+                with self.assertRaises(RuntimeError):
+                    service.delete_model_cache("small")
+                with self.assertRaises(ValueError):
+                    service.delete_model_cache("nonexistent")
+
+                result = service.delete_model_cache("tiny")
+                self.assertTrue(result["deleted"])
+                self.assertEqual(result["freed_bytes"], 2048)
+                self.assertFalse(tiny_dir.exists())
 
 
 if __name__ == "__main__":

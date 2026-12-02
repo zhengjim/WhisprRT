@@ -16,6 +16,7 @@ from app.models.schemas import (
     SegmentTextRequest,
     TimestampRequest,
 )
+from app.services.settings import settings_service
 from app.services.transcription import transcription_service
 from app.services.whisper import whisper_service
 
@@ -29,6 +30,34 @@ def get_models():
         "models": AVAILABLE_MODELS,
         **whisper_service.get_status(),
     }
+
+
+@router.get('/models/cache')
+def get_models_cache():
+    """扫描并返回各模型本地缓存状态与磁盘占用"""
+    return {
+        "status": "success",
+        "backend": whisper_service.backend,
+        "items": whisper_service.list_model_cache(),
+    }
+
+
+@router.delete('/models/cache/{model_name}')
+def delete_model_cache(model_name: str):
+    """清理指定未使用模型的本地缓存以释放磁盘空间"""
+    try:
+        result = whisper_service.delete_model_cache(model_name)
+        return {
+            "status": "success",
+            "model": model_name,
+            **result,
+            "message": f"已清理模型 {model_name} 缓存（释放 {result['freed_human']}）"
+            if result["deleted"] else f"模型 {model_name} 本地暂无缓存",
+        }
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"status": "error", "message": str(exc)})
+    except RuntimeError as exc:
+        return JSONResponse(status_code=409, content={"status": "error", "message": str(exc)})
 
 
 @router.post('/change_model')
@@ -56,6 +85,7 @@ async def change_model(request: ModelRequest):
 
     try:
         await asyncio.to_thread(whisper_service.load_model, model_name)
+        settings_service.update(model=model_name)
         status_payload = whisper_service.get_status()
         await transcription_service.broadcast_to_websockets("model_status", status_payload)
         return {
@@ -76,8 +106,14 @@ async def change_model(request: ModelRequest):
 
 @router.post('/change_language')
 def change_language(request: LanguageRequest):
-    """切换转写语言"""
-    return transcription_service.set_language(request.language)
+    """切换转写语言并持久化到本地配置"""
+    result = transcription_service.set_language(request.language)
+    if result.get("status") == "success":
+        try:
+            settings_service.update(language=request.language)
+        except ValueError:
+            pass
+    return result
 
 
 @router.post('/start')

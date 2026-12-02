@@ -57,6 +57,73 @@
         </div>
     </aside>
 
+    <div id="summaryBackdrop" class="drawer-backdrop" onclick="closeSummaryDrawer()" hidden></div>
+    <aside id="summaryDrawer" class="history-drawer summary-drawer" aria-label="AI 会议纪要" hidden>
+        <div class="drawer-header">
+            <div>
+                <div class="panel-kicker">LOCAL AI SUMMARY</div>
+                <h2>AI 会议纪要</h2>
+            </div>
+            <button class="icon-button" type="button" onclick="closeSummaryDrawer()" aria-label="关闭 AI 纪要">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12"/><path d="M18 6l-12 12"/></svg>
+            </button>
+        </div>
+        <div class="summary-toolbar">
+            <div class="summary-presets" role="group" aria-label="纪要模板">
+                <button type="button" class="summary-preset-btn is-active" data-preset="meeting" onclick="selectSummaryPreset('meeting')">会议纪要</button>
+                <button type="button" class="summary-preset-btn" data-preset="brief" onclick="selectSummaryPreset('brief')">要点速览</button>
+                <button type="button" class="summary-preset-btn" data-preset="polish" onclick="selectSummaryPreset('polish')">口语润色</button>
+            </div>
+            <button id="generateSummaryBtn" class="button button-primary summary-generate-btn" type="button" onclick="generateMeetingSummary()">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/></svg>
+                <span id="generateSummaryText">生成纪要</span>
+            </button>
+        </div>
+        <div class="summary-body">
+            <div id="summaryEmpty" class="summary-empty">
+                <p>调用本机 <strong>Ollama / LM Studio</strong> 或任意 OpenAI 兼容接口，将当前转写一键整理为结构化纪要，内容自动随会话保存在本机。</p>
+            </div>
+            <div id="summaryOutputWrap" class="summary-output-wrap" hidden>
+                <div class="summary-output-actions">
+                    <span id="summaryMetaLabel" class="summary-meta-label">已保存至当前记录</span>
+                    <div class="summary-output-btns">
+                        <button type="button" class="mini-action" onclick="copySummaryText()">复制</button>
+                        <button type="button" class="mini-action" onclick="downloadSummaryMarkdown()">导出 .md</button>
+                    </div>
+                </div>
+                <pre id="summaryOutput" class="summary-output"></pre>
+            </div>
+        </div>
+        <details id="llmConfigDetails" class="llm-config-details">
+            <summary>
+                <span>本地 AI 接口配置</span>
+                <span id="llmConfigHint" class="cache-summary-hint">Ollama</span>
+            </summary>
+            <div class="llm-config-body">
+                <div class="llm-quick-row">
+                    <button type="button" class="mini-action" onclick="applyLlmQuickPreset('ollama')">填入 Ollama</button>
+                    <button type="button" class="mini-action" onclick="applyLlmQuickPreset('lmstudio')">填入 LM Studio</button>
+                </div>
+                <div class="field">
+                    <label for="llmBaseUrlInput">接口地址 (Base URL)</label>
+                    <input id="llmBaseUrlInput" class="text-input" type="url" placeholder="http://127.0.0.1:11434/v1">
+                </div>
+                <div class="field">
+                    <label for="llmModelInput">模型名称</label>
+                    <input id="llmModelInput" class="text-input" type="text" placeholder="qwen2.5:7b">
+                </div>
+                <div class="field">
+                    <div class="field-header">
+                        <label for="llmApiKeyInput">API Key（本地模型留空）</label>
+                        <button id="clearApiKeyBtn" class="mini-action mini-action-danger" type="button" onclick="clearLlmApiKey()" hidden>清除已保存 Key</button>
+                    </div>
+                    <input id="llmApiKeyInput" class="text-input" type="password" autocomplete="off" placeholder="留空则无需密钥">
+                </div>
+                <button id="saveLlmConfigBtn" class="button button-outline llm-save-btn" type="button" onclick="saveLlmSettings()">保存接口配置</button>
+            </div>
+        </details>
+    </aside>
+
     <main class="workspace">
         <div class="page-heading">
             <div>
@@ -99,6 +166,11 @@
                             <input type="radio" name="displayMode" id="transcriptMode" value="transcript">
                             <label for="transcriptMode">连续</label>
                         </div>
+                        <button id="summaryBtn" class="icon-button" type="button" onclick="openSummaryDrawer()" title="AI 会议纪要（本地 Ollama / OpenAI 兼容）" aria-label="打开 AI 会议纪要">
+                            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7L12 3z"/><path d="M19 15l.7 2L22 17.7l-2.3.7L19 20.5l-.7-2.1L16 17.7l2.3-.7L19 15z"/></svg>
+                            <span>AI 纪要</span>
+                            <span id="summaryReadyDot" class="summary-dot" hidden></span>
+                        </button>
                         <button id="copyBtn" class="icon-button" type="button" onclick="copyTranscript()" title="复制全文" aria-label="复制全文">
                             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                             <span>复制</span>
@@ -284,6 +356,20 @@
                                     </select>
                                 </div>
                             </div>
+                            <div class="field">
+                                <label for="hotwordsInput">专业词 / 人名（可选）</label>
+                                <input id="hotwordsInput" class="text-input" type="text" maxlength="500" placeholder="例如：WhisprRT、Kubernetes、张三" onblur="saveHotwords()" onkeydown="if(event.key==='Enter'){this.blur();}">
+                                <div class="device-info">逗号分隔，用于提示模型更准确识别专有名词与人名。</div>
+                            </div>
+                            <details id="modelCacheDetails" class="cache-details" ontoggle="onModelCacheToggle()">
+                                <summary>
+                                    <span>本地模型缓存</span>
+                                    <span id="modelCacheTotal" class="cache-summary-hint">查看占用</span>
+                                </summary>
+                                <div id="modelCacheList" class="cache-list">
+                                    <div class="device-info">展开后自动扫描本机模型缓存...</div>
+                                </div>
+                            </details>
                         </div>
                         <div class="setting-toggle">
                             <div><label for="showTimestamp">显示时间戳</label><p>在每一段前显示时间</p></div>
@@ -377,6 +463,20 @@
                 <div>
                     <strong>拖入文件与多格式导出</strong>
                     <p>直接把 MP3/WAV/M4A/MP4 文件拖进左侧转写区即可本地离线转写，并支持导出 TXT、Markdown、SRT 字幕与 JSON。</p>
+                </div>
+            </div>
+            <div class="help-tip-item">
+                <div class="help-tip-badge">05</div>
+                <div>
+                    <strong>专业热词与偏好记忆</strong>
+                    <p>在右侧「专业词 / 人名」填写项目术语或人名即可提升识别准确度；模型、语言和热词会自动保存在本机。</p>
+                </div>
+            </div>
+            <div class="help-tip-item">
+                <div class="help-tip-badge">06</div>
+                <div>
+                    <strong>本地 AI 一键生成纪要</strong>
+                    <p>点击顶部「AI 纪要」可对接本机 Ollama、LM Studio 或 OpenAI 兼容接口，一键提炼会议纪要、待办与口语润色。</p>
                 </div>
             </div>
         </div>

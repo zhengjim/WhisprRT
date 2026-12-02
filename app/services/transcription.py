@@ -31,6 +31,11 @@ try:
 except Exception:
     _default_storage = None
 
+try:
+    from app.services.settings import settings_service as _default_settings
+except Exception:
+    _default_settings = None
+
 EXPORT_FORMATS = getattr(app_config, "EXPORT_FORMATS", ("txt", "md", "srt", "json"))
 SPEAKER_LABELS = {"me": "我", "system": "对方"}
 ALLOWED_MEDIA_EXTENSIONS = {
@@ -533,7 +538,15 @@ class TranscriptionService:
 
         def transcribe(audio):
             previous_device = whisper_service.device
-            result = whisper_service.transcribe(self.prepare_audio(audio), self.current_language)
+            prepared = self.prepare_audio(audio)
+            hotwords = _default_settings.get_hotwords() if _default_settings is not None else ""
+            if hotwords:
+                try:
+                    result = whisper_service.transcribe(prepared, self.current_language, hotwords=hotwords)
+                except TypeError:
+                    result = whisper_service.transcribe(prepared, self.current_language)
+            else:
+                result = whisper_service.transcribe(prepared, self.current_language)
             if whisper_service.device != previous_device:
                 self.emit("backend", {"backend": whisper_service.backend, "device": whisper_service.device})
             return result
@@ -786,6 +799,7 @@ class TranscriptionService:
             "partial": "",
             "session_id": self.current_session_id,
             "session_title": self.current_session_title,
+            "summary": session.get("summary", ""),
         })
         return {"status": "success", "session": session}
 
@@ -876,7 +890,14 @@ class TranscriptionService:
                     "filename": clean_name,
                 })
 
-                segments, _ = whisper_service.transcribe(chunk, self.current_language)
+                hotwords = _default_settings.get_hotwords() if _default_settings is not None else ""
+                if hotwords:
+                    try:
+                        segments, _ = whisper_service.transcribe(chunk, self.current_language, hotwords=hotwords)
+                    except TypeError:
+                        segments, _ = whisper_service.transcribe(chunk, self.current_language)
+                else:
+                    segments, _ = whisper_service.transcribe(chunk, self.current_language)
                 for seg in segments:
                     if seg.words:
                         word_objs = [

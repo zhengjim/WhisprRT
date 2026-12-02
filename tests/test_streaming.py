@@ -327,6 +327,55 @@ class StreamingTests(unittest.TestCase):
         self.assertLessEqual(origins[1], 6.8)
         self.assertEqual(''.join(d['text'] for k, d in events if k == 'final'), '开始跨界词结尾')
 
+    def test_english_hallucination_and_word_loop_are_filtered(self):
+        events = []
+        hallucination_only = [
+            segment(('Thank ', 0.0, 0.3), ('you ', 0.3, 0.5), ('for ', 0.5, 0.7), ('watching.', 0.7, 1.0))
+        ]
+        engine = StreamingTranscriber(
+            lambda audio: (hallucination_only, None),
+            lambda kind, data: events.append((kind, data)),
+            sample_rate=100,
+            step=1,
+        )
+        engine.feed(np.full(100, 0.1, dtype=np.float32))
+        engine.finish()
+        self.assertEqual([d['text'] for k, d in events if k == 'final'], [])
+
+        mixed_events = []
+        mixed = [
+            segment(
+                ('Hello ', 0.0, 0.3), ('world ', 0.3, 0.6),
+                ('Please ', 0.6, 0.8), ('subscribe ', 0.8, 1.0),
+                ('to ', 1.0, 1.1), ('my ', 1.1, 1.2), ('channel.', 1.2, 1.5),
+            )
+        ]
+        mixed_engine = StreamingTranscriber(
+            lambda audio: (mixed, None),
+            lambda kind, data: mixed_events.append((kind, data)),
+            sample_rate=100,
+            step=1,
+        )
+        mixed_engine.feed(np.full(100, 0.1, dtype=np.float32))
+        mixed_engine.finish()
+        final_text = ''.join(d['text'] for k, d in mixed_events if k == 'final')
+        self.assertIn('Hello world', final_text)
+        self.assertNotIn('subscribe', final_text.lower())
+
+        loop_events = []
+        repeated = [(f'yeah ', i * 0.1, (i + 1) * 0.1) for i in range(8)]
+        loop_engine = StreamingTranscriber(
+            lambda audio: ([segment(('Real ', 0.0, 0.2), ('speech ', 0.2, 0.4), *repeated)], None),
+            lambda kind, data: loop_events.append((kind, data)),
+            sample_rate=100,
+            step=1,
+        )
+        loop_engine.feed(np.full(100, 0.1, dtype=np.float32))
+        loop_engine.finish()
+        loop_text = ''.join(d['text'] for k, d in loop_events if k == 'final')
+        self.assertIn('Real speech', loop_text)
+        self.assertLess(loop_text.lower().count('yeah'), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

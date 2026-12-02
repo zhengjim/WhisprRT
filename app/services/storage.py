@@ -61,7 +61,8 @@ class StorageService:
                     updated_at TEXT NOT NULL,
                     duration_seconds REAL NOT NULL DEFAULT 0,
                     segment_count INTEGER NOT NULL DEFAULT 0,
-                    char_count INTEGER NOT NULL DEFAULT 0
+                    char_count INTEGER NOT NULL DEFAULT 0,
+                    summary TEXT NOT NULL DEFAULT ''
                 );
 
                 CREATE TABLE IF NOT EXISTS segments (
@@ -81,6 +82,13 @@ class StorageService:
                     ON segments(session_id, segment_id);
                 """
             )
+            # 平滑迁移老版本数据库：如果缺少 summary 列则自动补齐
+            cols = {
+                row["name"]
+                for row in self._conn.execute("PRAGMA table_info(sessions)").fetchall()
+            }
+            if "summary" not in cols:
+                self._conn.execute("ALTER TABLE sessions ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
             self._conn.commit()
 
     def close(self):
@@ -248,6 +256,16 @@ class StorageService:
             )
             self._conn.commit()
             return True
+
+    def update_session_summary(self, session_id, summary):
+        """保存或更新指定历史会话的 AI 会议纪要。"""
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE sessions SET summary = ?, updated_at = ? WHERE id = ?",
+                (str(summary or ""), _now_iso(), int(session_id)),
+            )
+            self._conn.commit()
+            return cur.rowcount > 0
 
     def delete_session(self, session_id):
         with self._lock:

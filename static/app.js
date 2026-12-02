@@ -69,6 +69,24 @@ const appDialogInput = document.getElementById('appDialogInput');
 const appDialogConfirmBtn = document.getElementById('appDialogConfirmBtn');
 const helpModalBackdrop = document.getElementById('helpModalBackdrop');
 const helpModal = document.getElementById('helpModal');
+const hotwordsInput = document.getElementById('hotwordsInput');
+const modelCacheDetails = document.getElementById('modelCacheDetails');
+const modelCacheTotal = document.getElementById('modelCacheTotal');
+const modelCacheList = document.getElementById('modelCacheList');
+const summaryBackdrop = document.getElementById('summaryBackdrop');
+const summaryDrawer = document.getElementById('summaryDrawer');
+const summaryReadyDot = document.getElementById('summaryReadyDot');
+const generateSummaryBtn = document.getElementById('generateSummaryBtn');
+const generateSummaryText = document.getElementById('generateSummaryText');
+const summaryEmpty = document.getElementById('summaryEmpty');
+const summaryOutputWrap = document.getElementById('summaryOutputWrap');
+const summaryOutput = document.getElementById('summaryOutput');
+const summaryMetaLabel = document.getElementById('summaryMetaLabel');
+const llmBaseUrlInput = document.getElementById('llmBaseUrlInput');
+const llmModelInput = document.getElementById('llmModelInput');
+const llmApiKeyInput = document.getElementById('llmApiKeyInput');
+const llmConfigHint = document.getElementById('llmConfigHint');
+const clearApiKeyBtn = document.getElementById('clearApiKeyBtn');
 
 let isRunning = false;
 let isPaused = false;
@@ -91,6 +109,11 @@ let currentMode = 'segments';
 let autoFollowBottom = true;
 let currentSessionId = null;
 let currentSessionTitle = '';
+let currentSessionSummary = '';
+let summaryPreset = 'meeting';
+let isGeneratingSummary = false;
+let lastSavedHotwords = '';
+let hasSavedLlmApiKey = false;
 let historySessions = [];
 let activeDialogResolver = null;
 let activeDialogMode = 'confirm';
@@ -258,6 +281,7 @@ if (typeof document !== 'undefined' && typeof document.addEventListener === 'fun
             if (appDialog && !appDialog.hidden) closeAppDialog(null);
             if (helpModal && !helpModal.hidden) closeHelpModal();
             if (historyDrawer && !historyDrawer.hidden) closeHistoryDrawer();
+            if (summaryDrawer && !summaryDrawer.hidden) closeSummaryDrawer();
         }
     });
 }
@@ -774,6 +798,7 @@ function connectWebSocket() {
                 transcriptList = data.data.transcript || [];
                 partialText = data.data.partial || '';
                 updateSessionHeader(data.data.session_id, data.data.session_title);
+                setCurrentSummary(data.data.summary || '');
                 saveTranscriptToStorage();
                 renderTranscription();
                 break;
@@ -812,6 +837,7 @@ function connectWebSocket() {
                 transcriptList = [];
                 partialText = '';
                 updateSessionHeader(null, '');
+                setCurrentSummary('');
                 renderTranscription();
                 break;
             default:
@@ -1155,6 +1181,7 @@ function selectHistorySession(sessionId) {
             transcriptList = session.segments || [];
             partialText = '';
             updateSessionHeader(session.id, session.title);
+            setCurrentSummary(session.summary || '');
             recordingTime.textContent = formatDuration(session.duration_seconds || 0);
             saveTranscriptToStorage();
             renderTranscription();
@@ -1225,6 +1252,7 @@ async function deleteHistorySession(sessionId, title) {
                 transcriptList = [];
                 partialText = '';
                 updateSessionHeader(null, '');
+                setCurrentSummary('');
                 clearTranscriptFromStorage();
                 renderTranscription();
             }
@@ -1400,6 +1428,7 @@ function saveEditedSegment(segmentId, nextText, textSpan, inputEl) {
 window.addEventListener('load', function() {
     initAllCustomSelects();
     loadPreferences();
+    loadUserSettings();
     loadTranscriptFromStorage();
     connectWebSocket();
 });
@@ -1764,6 +1793,7 @@ function clearTranscript() {
             transcriptList = [];
             partialText = '';
             updateSessionHeader(null, '');
+            setCurrentSummary('');
             recordingTime.textContent = '00:00:00';
             clearTranscriptFromStorage();
             renderTranscription();
@@ -1887,6 +1917,9 @@ function requestModelLoad(model) {
             });
             if (data.status === 'success') {
                 showToast(data.message, 'success');
+                if (modelCacheDetails && modelCacheDetails.open) {
+                    loadModelCache();
+                }
             } else {
                 if (data.current) {
                     modelSelect.value = data.current;
@@ -2002,4 +2035,402 @@ function renderTranscription() {
 
     appendPartialNodes();
     scrollToBottom();
+}
+
+/* ==================== 热词设置、模型缓存与 AI 会议纪要 ==================== */
+
+function applyUserSettings(settings) {
+    if (!settings) return;
+    if (typeof settings.hotwords === 'string') {
+        lastSavedHotwords = settings.hotwords;
+        if (hotwordsInput) hotwordsInput.value = settings.hotwords;
+    }
+    const llm = settings.llm || {};
+    if (llmBaseUrlInput && llm.base_url) {
+        llmBaseUrlInput.value = llm.base_url;
+    }
+    if (llmModelInput && llm.model) {
+        llmModelInput.value = llm.model;
+    }
+    hasSavedLlmApiKey = Boolean(llm.has_api_key);
+    if (llmApiKeyInput) {
+        llmApiKeyInput.value = '';
+        llmApiKeyInput.placeholder = hasSavedLlmApiKey
+            ? '已保存密钥（留空保持不变）'
+            : '留空则无需密钥';
+    }
+    if (clearApiKeyBtn) {
+        clearApiKeyBtn.hidden = !hasSavedLlmApiKey;
+    }
+    if (llm.preset) {
+        selectSummaryPreset(llm.preset, false);
+    }
+    if (llmConfigHint) {
+        llmConfigHint.textContent = llm.model || 'Ollama';
+    }
+}
+
+function loadUserSettings() {
+    if (typeof fetch !== 'function') return;
+    fetch('/settings')
+        .then(response => response.json())
+        .then(data => {
+            if (data && data.status === 'success' && data.settings) {
+                applyUserSettings(data.settings);
+            }
+        })
+        .catch(error => {
+            console.error('加载用户设置失败:', error);
+        });
+}
+
+function saveHotwords() {
+    if (!hotwordsInput) return;
+    const raw = hotwordsInput.value.trim();
+    if (raw === lastSavedHotwords) return;
+    fetch('/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hotwords: raw }),
+    })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'success' && data.settings) {
+                applyUserSettings(data.settings);
+                showToast(
+                    data.settings.hotwords ? '专业词表已保存，下次转写自动生效' : '已清空专业词表',
+                    'success'
+                );
+            } else {
+                showToast(data.message || '保存专业词失败', 'error');
+            }
+        })
+        .catch(error => showToast('保存专业词失败: ' + error, 'error'));
+}
+
+function onModelCacheToggle() {
+    if (modelCacheDetails && modelCacheDetails.open) {
+        loadModelCache();
+    }
+}
+
+function loadModelCache() {
+    if (!modelCacheList) return;
+    modelCacheList.innerHTML = '';
+    const loading = document.createElement('div');
+    loading.className = 'device-info';
+    loading.textContent = '正在扫描本机模型缓存...';
+    modelCacheList.appendChild(loading);
+
+    fetch('/models/cache')
+        .then(response => response.json())
+        .then(data => {
+            if (!data || data.status !== 'success') {
+                throw new Error((data && data.message) || '扫描失败');
+            }
+            renderModelCacheList(data.items || []);
+        })
+        .catch(error => {
+            modelCacheList.innerHTML = '';
+            const err = document.createElement('div');
+            err.className = 'device-info';
+            err.textContent = '无法读取缓存状态: ' + error;
+            modelCacheList.appendChild(err);
+        });
+}
+
+function formatBytesHuman(bytes) {
+    const num = Number(bytes) || 0;
+    if (num <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let size = num;
+    let idx = 0;
+    while (size >= 1024 && idx < units.length - 1) {
+        size /= 1024;
+        idx += 1;
+    }
+    return idx === 0 ? `${Math.round(size)} B` : `${size.toFixed(1)} ${units[idx]}`;
+}
+
+function renderModelCacheList(items) {
+    if (!modelCacheList) return;
+    modelCacheList.innerHTML = '';
+    const totalBytes = items.reduce((acc, item) => acc + (Number(item.size_bytes) || 0), 0);
+    if (modelCacheTotal) {
+        modelCacheTotal.textContent = totalBytes > 0 ? `已占 ${formatBytesHuman(totalBytes)}` : '暂无缓存';
+    }
+    if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'device-info';
+        empty.textContent = '未检测到模型信息';
+        modelCacheList.appendChild(empty);
+        return;
+    }
+
+    items.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'cache-item';
+
+        const main = document.createElement('div');
+        main.className = 'cache-item-main';
+
+        const nameRow = document.createElement('span');
+        nameRow.className = 'cache-item-name';
+        nameRow.textContent = item.model;
+        if (item.active) {
+            const badge = document.createElement('span');
+            badge.className = 'cache-badge-active';
+            badge.textContent = '使用中';
+            nameRow.appendChild(badge);
+        }
+
+        const sizeEl = document.createElement('span');
+        sizeEl.className = 'cache-item-size';
+        sizeEl.textContent = item.cached ? `已缓存 · ${item.size_human}` : '未下载';
+
+        main.appendChild(nameRow);
+        main.appendChild(sizeEl);
+        row.appendChild(main);
+
+        if (item.cached && !item.active) {
+            const cleanBtn = document.createElement('button');
+            cleanBtn.type = 'button';
+            cleanBtn.className = 'mini-action mini-action-danger';
+            cleanBtn.textContent = '清理';
+            cleanBtn.onclick = () => deleteModelCache(item.model, item.size_human);
+            row.appendChild(cleanBtn);
+        }
+        modelCacheList.appendChild(row);
+    });
+}
+
+async function deleteModelCache(modelName, sizeHuman) {
+    const confirmed = await openAppDialog({
+        mode: 'confirm',
+        kicker: 'CLEAN MODEL CACHE',
+        title: `清理 ${modelName} 缓存`,
+        message: `确定删除本地模型「${modelName}」缓存（约 ${sizeHuman}）吗？下次选用时将重新下载。`,
+        confirmText: '确认清理',
+        danger: true,
+    });
+    if (!confirmed) return;
+
+    fetch(`/models/cache/${encodeURIComponent(modelName)}`, { method: 'DELETE' })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'success') {
+                showToast(data.message || '缓存已清理', 'success');
+                loadModelCache();
+            } else {
+                showToast(data.message || '清理失败', 'error');
+            }
+        })
+        .catch(error => showToast('清理缓存失败: ' + error, 'error'));
+}
+
+function setCurrentSummary(summary, metaText) {
+    currentSessionSummary = summary || '';
+    const hasSummary = currentSessionSummary.trim().length > 0;
+    if (summaryReadyDot) {
+        summaryReadyDot.hidden = !hasSummary;
+    }
+    if (summaryEmpty) {
+        summaryEmpty.hidden = hasSummary;
+    }
+    if (summaryOutputWrap) {
+        summaryOutputWrap.hidden = !hasSummary;
+    }
+    if (summaryOutput) {
+        summaryOutput.textContent = currentSessionSummary;
+    }
+    if (summaryMetaLabel && metaText) {
+        summaryMetaLabel.textContent = metaText;
+    } else if (summaryMetaLabel) {
+        summaryMetaLabel.textContent = currentSessionId !== null && currentSessionId !== undefined
+            ? '已保存至当前记录'
+            : '当前画布纪要';
+    }
+}
+
+function openSummaryDrawer() {
+    if (historyDrawer && !historyDrawer.hidden) closeHistoryDrawer();
+    if (summaryBackdrop) summaryBackdrop.hidden = false;
+    if (summaryDrawer) summaryDrawer.hidden = false;
+    setCurrentSummary(currentSessionSummary);
+}
+
+function closeSummaryDrawer() {
+    if (summaryBackdrop) summaryBackdrop.hidden = true;
+    if (summaryDrawer) summaryDrawer.hidden = true;
+}
+
+function selectSummaryPreset(preset, persist = true) {
+    if (!['meeting', 'brief', 'polish'].includes(preset)) return;
+    summaryPreset = preset;
+    if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+        document.querySelectorAll('.summary-preset-btn').forEach(btn => {
+            const active = btn.dataset && btn.dataset.preset === preset;
+            if (btn.classList && typeof btn.classList.toggle === 'function') {
+                btn.classList.toggle('is-active', active);
+            }
+        });
+    }
+    if (persist && typeof fetch === 'function') {
+        fetch('/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ llm: { preset } }),
+        }).catch(() => {});
+    }
+}
+
+function applyLlmQuickPreset(kind) {
+    if (kind === 'ollama') {
+        if (llmBaseUrlInput) llmBaseUrlInput.value = 'http://127.0.0.1:11434/v1';
+        if (llmModelInput) llmModelInput.value = 'qwen2.5:7b';
+        showToast('已填入本地 Ollama 默认地址，可按需修改模型名并保存', 'info');
+    } else if (kind === 'lmstudio') {
+        if (llmBaseUrlInput) llmBaseUrlInput.value = 'http://127.0.0.1:1234/v1';
+        if (llmModelInput) llmModelInput.value = 'qwen2.5-7b-instruct';
+        showToast('已填入本地 LM Studio 默认地址，请确认模型名后保存', 'info');
+    }
+}
+
+function saveLlmSettings() {
+    const base_url = llmBaseUrlInput ? llmBaseUrlInput.value.trim() : '';
+    const model = llmModelInput ? llmModelInput.value.trim() : '';
+    const api_key = llmApiKeyInput ? llmApiKeyInput.value.trim() : '';
+    const payload = { base_url, model, preset: summaryPreset };
+    if (api_key) {
+        payload.api_key = api_key;
+    }
+
+    fetch('/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ llm: payload }),
+    })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'success' && data.settings) {
+                applyUserSettings(data.settings);
+                showToast('本地 AI 接口配置已保存', 'success');
+            } else {
+                showToast(data.message || '保存配置失败', 'error');
+            }
+        })
+        .catch(error => showToast('保存配置失败: ' + error, 'error'));
+}
+
+function clearLlmApiKey() {
+    fetch('/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ llm: { clear_api_key: true } }),
+    })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'success' && data.settings) {
+                applyUserSettings(data.settings);
+                showToast('已清除保存的 API Key', 'info');
+            } else {
+                showToast(data.message || '清除失败', 'error');
+            }
+        })
+        .catch(error => showToast('清除失败: ' + error, 'error'));
+}
+
+function generateMeetingSummary() {
+    if (isGeneratingSummary) return;
+    if (!transcriptList.length) {
+        showToast('当前还没有转写内容，请先录音或载入历史记录', 'info');
+        return;
+    }
+
+    isGeneratingSummary = true;
+    if (generateSummaryBtn) generateSummaryBtn.disabled = true;
+    if (generateSummaryText) generateSummaryText.textContent = '生成中...';
+
+    const body = { preset: summaryPreset };
+    if (currentSessionId !== null && currentSessionId !== undefined) {
+        body.session_id = currentSessionId;
+    }
+    if (llmBaseUrlInput && llmBaseUrlInput.value.trim()) {
+        body.base_url = llmBaseUrlInput.value.trim();
+    }
+    if (llmModelInput && llmModelInput.value.trim()) {
+        body.model = llmModelInput.value.trim();
+    }
+    if (llmApiKeyInput && llmApiKeyInput.value.trim()) {
+        body.api_key = llmApiKeyInput.value.trim();
+    }
+
+    fetch('/summary/generate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    })
+        .then(response => response.json())
+        .then(data => {
+            if (data.status === 'success') {
+                const label = `由 ${data.model || '本地 AI'} 生成${data.session_id ? ' · 已自动保存' : ''}`;
+                setCurrentSummary(data.summary || '', label);
+                showToast('会议纪要已生成', 'success');
+            } else {
+                showToast(data.message || '生成纪要失败', 'error');
+            }
+        })
+        .catch(error => {
+            showToast('生成纪要请求失败: ' + error, 'error');
+        })
+        .finally(() => {
+            isGeneratingSummary = false;
+            if (generateSummaryBtn) generateSummaryBtn.disabled = false;
+            if (generateSummaryText) generateSummaryText.textContent = '生成纪要';
+        });
+}
+
+function copySummaryText() {
+    const text = currentSessionSummary.trim();
+    if (!text) {
+        showToast('暂无可复制的纪要内容', 'info');
+        return;
+    }
+    const fallback = () => {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('纪要已复制到剪贴板', 'success');
+    };
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(text)
+            .then(() => showToast('纪要已复制到剪贴板', 'success'))
+            .catch(fallback);
+    } else {
+        fallback();
+    }
+}
+
+function downloadSummaryMarkdown() {
+    const text = currentSessionSummary.trim();
+    if (!text) {
+        showToast('暂无可导出的纪要内容', 'info');
+        return;
+    }
+    const title = (currentSessionTitle || 'whisprrt_summary').replace(/[\\/:*?"<>|]/g, '_');
+    const blob = new Blob([text + '\n'], { type: 'text/markdown;charset=utf-8' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title}_纪要.md`;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+    showToast('已导出纪要 Markdown', 'success');
 }

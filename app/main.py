@@ -19,10 +19,23 @@ from fastapi.templating import Jinja2Templates
 from app.api.router import api_router
 from app.config import AVAILABLE_MODELS, DEFAULT_MODEL, HOST, PORT
 from app.core.logging import logger
+from app.services.settings import settings_service
 from app.services.transcription import transcription_service
 from app.services.whisper import whisper_service
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _apply_saved_preferences():
+    """启动时应用上次保存的模型与语言偏好（CLI 显式参数优先）。"""
+    saved = settings_service.get_all(include_secrets=False)
+    if saved.get("language"):
+        transcription_service.set_language(saved["language"])
+    if saved.get("model") in AVAILABLE_MODELS and whisper_service.status == "idle":
+        whisper_service.model_name = saved["model"]
+
+
+_apply_saved_preferences()
 
 
 async def _preload_default_model():

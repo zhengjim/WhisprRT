@@ -43,3 +43,27 @@ class SessionTitleRequest(BaseModel):
 class SegmentTextRequest(BaseModel):
     """修改段落文本请求"""
     text: str
+
+
+class LlmSettingsPayload(BaseModel):
+    """本地 AI 纪要接口配置"""
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
+    clear_api_key: bool = False
+    preset: str | None = None
+
+
+class SettingsUpdateRequest(BaseModel):
+    """用户持久化配置更新请求"""
+    hotwords: str | None = None
+    llm: LlmSettingsPayload | None = None
+
+
+class SummaryGenerateRequest(BaseModel):
+    """生成会议纪要请求"""
+    session_id: int | None = None
+    preset: str | None = None
+    base_url: str | None = None
+    model: str | None = None
+    api_key: str | None = None
